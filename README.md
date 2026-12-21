@@ -216,6 +216,13 @@ Edge, Chrome or Chromium in app mode (its own window and profile) and falls back
 From the app you can speak to everyone, message chosen agents, and mark your inbox read; everything else is
 read-only.
 
+| Tasks (dark) | Debates and Q&A (light) |
+|---|---|
+| ![Warren app: task board, dark theme](docs/img/dashboard-tasks-dark.png) | ![Warren app: debates and questions, light theme](docs/img/dashboard-debates-light.png) |
+
+Keyboard: `1`-`5` switch tabs, `C` or `/` compose, `Ctrl+Enter` send, `I` inbox, `D` theme (auto / light / dark),
+`R` refresh, `?` help, `Esc` close.
+
 ## Optional: a read-only helper agent
 
 `wrn helper` adds a read-only LLM teammate through any OpenAI-compatible chat-completions API (NVIDIA NIM by

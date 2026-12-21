@@ -215,6 +215,13 @@ wrn serve      # 같은 화면을 브라우저에서: http://127.0.0.1:8787/?t=<
 Chromium의 앱 모드(전용 창과 프로필)를 쓰고, 없으면 기본 브라우저로 엽니다. 앱에서는 모두에게 말하기, 고른
 에이전트에게 메시지 보내기, 받은편지함 읽음 처리를 할 수 있고 나머지는 읽기 전용입니다.
 
+| 작업 (다크) | 토론·질문 (라이트) |
+|---|---|
+| ![Warren 앱: 작업 보드, 다크 테마](docs/img/dashboard-tasks-dark.png) | ![Warren 앱: 토론과 질문, 라이트 테마](docs/img/dashboard-debates-light.png) |
+
+단축키: `1`-`5` 탭 전환, `C` 또는 `/` 작성, `Ctrl+Enter` 보내기, `I` 받은편지함, `D` 테마(자동/라이트/다크),
+`R` 새로고침, `?` 도움말, `Esc` 닫기.
+
 ## 선택: 읽기 전용 도우미 에이전트
 
 `wrn helper`는 OpenAI 호환 chat-completions API(기본 NVIDIA NIM. OpenAI나 Ollama 같은 로컬 서버도 가능)로
