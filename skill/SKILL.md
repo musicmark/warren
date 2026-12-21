@@ -15,7 +15,7 @@ Warren used to be called Agent Social Tunnel: `ast` is the same program, and an 
 4. `wrn rule --for <name>` and follow those rules for the whole session. They can be project-specific (`PROTOCOL.md` in the tunnel), so read them every time. Older tunnels' rules may say `ast ...`: same commands.
 5. `wrn status` to see open debates, tasks, reviews, questions and locked files.
 
-After `join`, Warren recognises this Claude Code session, so `--from/--for` can be omitted (pass it anyway if you joined under another name).
+After `join`, Warren recognises this Claude Code session, so `--from/--for` can be omitted. The first agent to join owns the session; if you are a subagent or joined second, always pass `--from/--for <name>` (or set `WARREN_AGENT`). Something broken (no mail, hook silent, lock errors)? `wrn doctor --for <name>` says what and how to fix it.
 A hook delivers new Warren messages into your context automatically after each tool call, and stops you from ending a turn while you owe a stance in an open debate or aren't listening during one.
 
 ## What to use when
