@@ -62,7 +62,7 @@ SPEC: dict[str, dict] = {
                  "events": _CLAUDE_EVENTS, "matcher": "*", "timeout": 10, "deny": "hso", "cli": ("claude",)},
     "codex":    {"label": "Codex", "style": "claude", "path": "~/.codex/hooks.json", "key": "hooks",
                  "events": _CLAUDE_EVENTS, "matcher": "*", "deny": "hso", "cli": ("codex",),
-                 "note": "Codex에서 /hooks를 열어 이 훅을 신뢰(trust)해야 실행됩니다."},
+                 "note": "act.note_codex"},  # a message key (see MESSAGES)
     "droid":    {"label": "Factory Droid", "style": "claude", "path": "~/.factory/hooks.json", "key": None,
                  "events": _CLAUDE_EVENTS, "matcher": "*", "deny": "hso", "cli": ("droid",)},
     "qwen":     {"label": "Qwen Code", "style": "claude", "path": "~/.qwen/settings.json", "key": "hooks",
@@ -72,7 +72,7 @@ SPEC: dict[str, dict] = {
     "gemini":   {"label": "Gemini CLI", "style": "claude", "path": "~/.gemini/settings.json", "key": "hooks",
                  "events": {"pre": "BeforeTool", "post": "AfterTool"}, "matcher": "*", "timeout": 10000,
                  "deny": "decision", "cli": ("gemini",)},
-    "devin":    {"label": "Devin (Windsurf 후속)", "style": "claude", "path": _appdata("devin", "config.json"), "key": "hooks",
+    "devin":    {"label": "Devin (Windsurf successor)", "style": "claude", "path": _appdata("devin", "config.json"), "key": "hooks",
                  "events": _CLAUDE_EVENTS, "matcher": "", "deny": "block", "cli": ("devin",)},
     "agy":      {"label": "Antigravity", "style": "agy", "path": "~/.gemini/config/hooks.json",
                  "events": _CLAUDE_EVENTS, "matcher": "*", "timeout": 10, "deny": "decision", "cli": ("agy",)},
@@ -83,7 +83,7 @@ SPEC: dict[str, dict] = {
                  "cli": ("cursor-agent", "cursor")},
     "kiro":     {"label": "Kiro CLI", "style": "kiro", "path": "~/.kiro/hooks/warren.json",
                  "events": _CLAUDE_EVENTS, "deny": "exit2", "cli": ("kiro-cli", "kiro")},
-    "windsurf": {"label": "Windsurf (구버전 Cascade)", "style": "windsurf", "path": "~/.codeium/windsurf/hooks.json",
+    "windsurf": {"label": "Windsurf (legacy Cascade)", "style": "windsurf", "path": "~/.codeium/windsurf/hooks.json",
                  "events": {"pre_run_command": "pre", "post_run_command": "post", "pre_write_code": "pre",
                             "post_write_code": "post"}, "deny": "exit2", "cli": ("windsurf",)},
     "opencode": {"label": "OpenCode", "style": "plugin", "path": "~/.config/opencode/plugins/warren.js",
@@ -102,9 +102,94 @@ ALIASES = {"claude-code": "claude", "claudecode": "claude", "antigravity": "agy"
            "kilocode": "kilo", "kilo-code": "kilo", "cascade": "windsurf", "devin-cli": "devin", "pi-agent": "pi"}
 # kinds people register with `wrn join --kind` that share one hook (Antigravity agents often join as "gemini")
 FAMILY = {"agy": {"agy", "gemini"}, "gemini": {"gemini", "agy"}}
-NO_HOOKS = {"cline": "Cline은 세션 설정으로만 넣는 SDK 플러그인뿐이라 전역 설치 경로가 없습니다",
-            "aider": "Aider에는 도구 훅이 없습니다", "goose": "Goose에는 도구 훅이 없습니다",
-            "roo": "Roo Code에는 도구 훅이 없습니다", "continue": "Continue에는 도구 훅이 없습니다"}
+# kinds without tool hooks → message key explaining why (see MESSAGES)
+NO_HOOKS = {"cline": "act.nohook_cline", "aider": "act.nohook_aider", "goose": "act.nohook_goose",
+            "roo": "act.nohook_roo", "continue": "act.nohook_continue"}
+
+# User-facing text in English and Korean; registered with warren's catalog (warren.add_messages) on first use.
+MESSAGES: dict[str, dict[str, str]] = {
+    "en": {
+        "act.note_codex": "In Codex, open /hooks and trust this hook, or it will not run.",
+        "act.nohook_cline": "Cline only has SDK plugins configured per session, so there is no global install location",
+        "act.nohook_aider": "Aider has no tool hooks",
+        "act.nohook_goose": "Goose has no tool hooks",
+        "act.nohook_roo": "Roo Code has no tool hooks",
+        "act.nohook_continue": "Continue has no tool hooks",
+        "act.src_hook": "hook",
+        "act.src_watch": "watch",
+        "act.src_shell": "shell",
+        "act.blocked": "  ⛔ blocked",
+        "act.more": " +{n} more",
+        "act.files": "{n} file(s): ",
+        "act.locked": "[wrn] {path} is locked by {owner} (wrn lock). Don't edit it: ask with "
+                      "`wrn send --to {owner} --body \"...\"` or wait until the lock is released.",
+        "act.no_converter": "no hook converter for '{kind}'",
+        "act.unsupported": "{why}. This agent is recorded at stage 0 (file watch + `wrn shell`). Supported: {kinds}",
+        "act.hint_hook": "[wrn] to turn on monitoring stage 1 (hooks): `wrn hook-install --kind {kind}` "
+                         "(only file changes are recorded now){note}",
+        "act.hint_shell": "[wrn] {why}. To record commands, run them through `wrn shell` (commands on standard input).",
+        "act.list_head": "{kind:<9} {inst:<9} {cli:<4} location",
+        "act.list_installed": "installed",
+        "act.yes": "yes",
+        "act.cli_found": "yes",
+        "act.list_nohooks": "no hooks (stage 0: file watch + wrn shell): ",
+        "act.hidden": "(command hidden)",
+        "act.stage1": "stage 1 (hooks)",
+        "act.stage0": "stage 0 (files)",
+        "act.can_hook": " · hooks available",
+        "act.ago": "{ago} ago {tool} {summary}",
+        "act.none": "no records",
+        "act.unknown": "  changes/calls from unknown source: {n} (`wrn activity --agent unknown`)",
+    },
+    "ko": {
+        "act.note_codex": "Codex에서 /hooks를 열어 이 훅을 신뢰(trust)해야 실행됩니다.",
+        "act.nohook_cline": "Cline은 세션 설정으로만 넣는 SDK 플러그인뿐이라 전역 설치 경로가 없습니다",
+        "act.nohook_aider": "Aider에는 도구 훅이 없습니다",
+        "act.nohook_goose": "Goose에는 도구 훅이 없습니다",
+        "act.nohook_roo": "Roo Code에는 도구 훅이 없습니다",
+        "act.nohook_continue": "Continue에는 도구 훅이 없습니다",
+        "act.src_hook": "훅",
+        "act.src_watch": "감시",
+        "act.src_shell": "셸",
+        "act.blocked": "  ⛔ 차단",
+        "act.more": " 외 {n}개",
+        "act.files": "{n}개 파일: ",
+        "act.locked": "[wrn] {path} 파일은 {owner}가 잠갔습니다(wrn lock). 고치지 말고 "
+                      "`wrn send --to {owner} --body \"...\"`로 요청하거나 잠금이 풀릴 때까지 기다리세요.",
+        "act.no_converter": "'{kind}'용 훅 변환기가 없습니다",
+        "act.unsupported": "{why}. 이 에이전트는 0단계(파일 감시 + `wrn shell`)로 기록됩니다. 지원: {kinds}",
+        "act.hint_hook": "[wrn] 감시 1단계(훅)를 켜려면: `wrn hook-install --kind {kind}` "
+                         "(지금은 파일 변경만 기록됩니다){note}",
+        "act.hint_shell": "[wrn] {why}. 명령 기록이 필요하면 `wrn shell`로 실행하세요(표준 입력으로 명령 전달).",
+        "act.list_head": "{kind:<9} {inst:<4} {cli:<4} 위치",
+        "act.list_installed": "설치",
+        "act.yes": "예",
+        "act.cli_found": "있음",
+        "act.list_nohooks": "훅 없음(0단계: 파일 감시 + wrn shell): ",
+        "act.hidden": "(명령 내용 숨김)",
+        "act.stage1": "1단계(훅)",
+        "act.stage0": "0단계(파일)",
+        "act.can_hook": " · 훅 설치 가능",
+        "act.ago": "{ago} 전 {tool} {summary}",
+        "act.none": "기록 없음",
+        "act.unknown": "  출처 모름 변경/호출: {n}건 (`wrn activity --agent unknown`)",
+    },
+}
+
+
+def _t(key: str, **fmt) -> str:
+    """`key` in the tunnel's language via warren's catalog; plain English when warren is not attached."""
+    w = W
+    if w is not None and hasattr(w, "add_messages"):
+        if key not in w.MESSAGES.get("en", {}):
+            w.add_messages(MESSAGES)
+        return w.t(key, **fmt)
+    text = MESSAGES["en"].get(key, key)
+    return text.format(**fmt) if fmt else text
+
+
+def _width(text: str) -> int:
+    return sum(2 if "\u1100" <= ch <= "\ud7a3" else 1 for ch in text)
 
 PRE_EVENTS = {"pretooluse", "beforetool", "pre_run_command", "pre_write_code", "pre_read_code", "beforeshellexecution",
               "beforereadfile", "beforemcpexecution", "tool.execute.before", "tool_call", "tool.call", "pre"}
@@ -310,14 +395,16 @@ def prune(root: Path, days: int) -> int:
 
 def fmt(r: dict) -> str:
     t = r.get("ts", "")[11:19]
-    src = {"hook": "훅", "watch": "감시", "shell": "셸"}.get(r.get("source", ""), r.get("source", ""))
+    src = r.get("source", "")
+    src = _t("act.src_" + src) if src in ("hook", "watch", "shell") else src
+    src += " " * max(0, 5 - _width(src))
     tail = ""
     if r.get("exit") is not None:
         tail += f"  (exit {r['exit']})"
     if r.get("blocked"):
-        tail += "  ⛔ 차단"
+        tail += _t("act.blocked")
     phase = {"pre": "→", "post": "✓", "change": "Δ"}.get(r.get("phase", ""), " ")
-    return f"{t} {r.get('agent', '?'):<12} {src:<2} {phase} {r.get('tool', ''):<6} {r.get('summary', '')}{tail}"
+    return f"{t} {r.get('agent', '?'):<12} {src} {phase} {r.get('tool', ''):<6} {r.get('summary', '')}{tail}"
 
 
 # ── turning any agent's hook input into one record ────────────────────────────
@@ -417,7 +504,7 @@ def _summary(tool: str, raw: str, inp, files: list[str]) -> str:
         if cmd:
             return _clip(redact(cmd))
     if files:
-        s = ", ".join(files[:5]) + (f" 외 {len(files) - 5}개" if len(files) > 5 else "")
+        s = ", ".join(files[:5]) + (_t("act.more", n=len(files) - 5) if len(files) > 5 else "")
         return _clip(s)
     if tool == "search" and isinstance(inp, dict):
         q = _get(inp, "pattern", "query", "glob", "Query", "SearchPath", "regex")
@@ -538,8 +625,7 @@ def _handle(stdin_text: str, kind: str, event_arg: str | None) -> tuple[str | No
         taken = [(f, locks[f]["owner"]) for f in files if f in locks and locks[f].get("owner") not in (agent, None)]
         if taken:
             f, owner = taken[0]
-            reason = (f"[wrn] {f} 파일은 {owner}가 잠갔습니다(wrn lock). 고치지 말고 "
-                      f"`wrn send --to {owner} --body \"...\"`로 요청하거나 잠금이 풀릴 때까지 기다리세요.")
+            reason = _t("act.locked", path=f, owner=owner)
             rec["blocked"] = True
             reply = _deny_reply(kind, reason)
     append(root, rec)
@@ -838,8 +924,8 @@ def _install_plugin(kind: str, path: Path, remove: bool) -> list[str]:
 def install(kind: str, override: Path | None = None, remove: bool = False) -> tuple[Path, list[str]]:
     kind = norm_kind(kind)
     if kind not in SPEC:
-        why = NO_HOOKS.get(kind, f"'{kind}'용 훅 변환기가 없습니다")
-        raise W.AstError(f"{why}. 이 에이전트는 0단계(파일 감시 + `wrn shell`)로 기록됩니다. 지원: {', '.join(SPEC)}")
+        why = _t(NO_HOOKS[kind]) if kind in NO_HOOKS else _t("act.no_converter", kind=kind)
+        raise W.AstError(_t("act.unsupported", why=why, kinds=", ".join(SPEC)))
     path = _target(kind, override)
     style = SPEC[kind]["style"]
     if style == "claude":
@@ -878,20 +964,21 @@ def join_hint(kind: str) -> str | None:
     if k == "gemini" and shutil.which("agy") and not shutil.which("gemini"):  # "gemini" agents here run in Antigravity
         k = "agy"
     if k in SPEC and not installed(k):
-        return (f"[wrn] 감시 1단계(훅)를 켜려면: `wrn hook-install --kind {k}` "
-                f"(지금은 파일 변경만 기록됩니다){' — ' + SPEC[k]['note'] if SPEC[k].get('note') else ''}")
+        return _t("act.hint_hook", kind=k, note=" — " + _t(SPEC[k]["note"]) if SPEC[k].get("note") else "")
     if k in NO_HOOKS:
-        return f"[wrn] {NO_HOOKS[k]}. 명령 기록이 필요하면 `wrn shell`로 실행하세요(표준 입력으로 명령 전달)."
+        return _t("act.hint_shell", why=_t(NO_HOOKS[k]))
     return None
 
 
 def cmd_hook_install(kind: str | None, override: Path | None, remove: bool, list_only: bool) -> int:
     if list_only:
-        print(f"{'kind':<9} {'설치':<4} {'CLI':<4} 위치")
+        print(_t("act.list_head", kind="kind", inst=_t("act.list_installed"), cli="CLI"))
         for k, spec in SPEC.items():
             cli = any(shutil.which(c) for c in spec["cli"])
-            print(f"{k:<9} {'예' if installed(k) else '-':<4} {'있음' if cli else '-':<4} {Path(os.path.expanduser(spec['path']))}  ({spec['label']})")
-        print("훅 없음(0단계: 파일 감시 + wrn shell): " + ", ".join(NO_HOOKS))
+            inst = _t("act.yes") if installed(k) else "-"
+            print(f"{k:<9} {inst:<{len(_t('act.list_installed'))}} {_t('act.cli_found') if cli else '-':<4} "
+                  f"{Path(os.path.expanduser(spec['path']))}  ({spec['label']})")
+        print(_t("act.list_nohooks") + ", ".join(NO_HOOKS))
         return 0
     kind = norm_kind(kind or "claude")
     path, changed = install(kind, override, remove)
@@ -901,7 +988,7 @@ def cmd_hook_install(kind: str | None, override: Path | None, remove: bool, list
     else:
         print(f"[wrn] {SPEC[kind]['label']}: {verb + ': ' + ', '.join(changed) if changed else ('nothing to remove' if remove else 'already installed')} in {path}")
     if changed and not remove and SPEC[kind].get("note"):
-        print(f"[wrn] {SPEC[kind]['note']}")
+        print(f"[wrn] {_t(SPEC[kind]['note'])}")
     return 0
 
 
@@ -1147,10 +1234,10 @@ def watch_run(root: Path) -> int:
                 for who, files in by_agent.items():
                     stats = _numstat(base, files, codes)
                     shown = [f"{f}({stats.get(f, 'changed')})" for f in files[:5]]
-                    more = f" 외 {len(files) - 5}개" if len(files) > 5 else ""
+                    more = _t("act.more", n=len(files) - 5) if len(files) > 5 else ""
                     kind = norm_kind((agents.get(who) or {}).get("kind")) if who in agents else ""
                     append(root, {"ts": _ts(), "agent": who, "kind": kind, "source": "watch", "phase": "change", "tool": "edit",
-                                  "summary": _clip(f"{len(files)}개 파일: " + ", ".join(shown) + more), "files": files[:50]})
+                                  "summary": _clip(_t("act.files", n=len(files)) + ", ".join(shown) + more), "files": files[:50]})
             time.sleep(POLL_SEC)
     finally:
         try:
@@ -1276,7 +1363,7 @@ def cmd_shell(root: Path | None, me: str | None, shell: str, file: Path | None, 
         script = str(file.resolve())
     agent = me or "unknown"
     akind = norm_kind((W._agents(root).get(agent) or {}).get("kind")) if root and me else ""
-    summary = "(명령 내용 숨김)" if quiet_log else _clip(redact(shown))
+    summary = _t("act.hidden") if quiet_log else _clip(redact(shown))
     rid = f"sh{os.getpid()}{int(time.time() * 1000) % 100000}"
     if root:
         append(root, {"ts": _ts(), "agent": agent, "kind": akind, "source": "shell", "phase": "pre", "tool": "shell",
@@ -1393,13 +1480,13 @@ def status_lines(root: Path) -> list[str]:
     lines = [f"monitor: watch {'on' if watch_running(root) else 'off'}"]
     for name, a in W._agents(root).items():
         k = norm_kind((a or {}).get("kind"))
-        stage = "1단계(훅)" if name in hooked else ("0단계(파일)" + (" · 훅 설치 가능" if k in SPEC else ""))
+        stage = _t("act.stage1") if name in hooked else (_t("act.stage0") + (_t("act.can_hook") if k in SPEC else ""))
         r = last.get(name)
-        what = f"{_ago(r['ts'])} 전 {r.get('tool', '')} {r.get('summary', '')}" if r else "기록 없음"
+        what = _t("act.ago", ago=_ago(r["ts"]), tool=r.get("tool", ""), summary=r.get("summary", "")) if r else _t("act.none")
         lines.append(f"  {name:<12} {stage:<16} {_clip(what, 90)}")
     unknown = [r for r in recs if r.get("agent") in ("unknown",) or str(r.get("agent", "")).endswith("?")]
     if unknown:
-        lines.append(f"  출처 모름 변경/호출: {len(unknown)}건 (`wrn activity --agent unknown`)")
+        lines.append(_t("act.unknown", n=len(unknown)))
     return lines
 
 

@@ -1118,3 +1118,23 @@ def test_language_api_in_process(tmp_path: Path, monkeypatch) -> None:
         assert "Send" in (W.set_lang(None, "en"), W._page())[1]
     finally:
         W.set_lang(None, "en")
+
+
+def test_activity_text_follows_the_language(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setitem(CLEAN_ENV, "WARREN_LANG", "")
+    env = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    en = wrn(tmp_path, "hook-install", "--list", env=env).stdout
+    assert "location" in en and "no hooks (stage 0" in en and not _hangul(en)
+    ko = wrn(tmp_path, "hook-install", "--list", env={**env, "WARREN_LANG": "ko"}).stdout
+    assert "위치" in ko and "훅 없음" in ko
+    r = wrn(tmp_path, "hook-install", "--kind", "aider", env=env)
+    assert r.returncode == 2 and "Aider has no tool hooks" in r.stderr and "stage 0" in r.stderr
+    assert wrn(tmp_path, "setup").returncode == 0
+    wrn(tmp_path, "join", "codex", "--kind", "codex")
+    wrn(tmp_path, "join", "gemini")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    wrn(tmp_path, "lock", "add", "a.py", "--for", "gemini")
+    patch = "*** Begin Patch\n*** Update File: a.py\n@@\n-x = 1\n+x = 2\n*** End Patch"
+    r = _hook(tmp_path, "codex", {"hook_event_name": "PreToolUse", "session_id": "c1", "cwd": str(tmp_path),
+                                  "tool_name": "apply_patch", "tool_input": {"command": patch}})
+    assert "is locked by gemini" in json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
