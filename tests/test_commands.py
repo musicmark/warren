@@ -162,3 +162,15 @@ def test_join_validates_names(proj: Path) -> None:
 def test_body_flag_conflicts_and_empty_body(proj: Path) -> None:
     assert wrn(proj, "send", "--from", "claude", "--to", "gemini").returncode == 2  # no body anywhere
     assert wrn(proj, "send", "--from", "claude", "--to", "gemini", "--body", "-", input_text="").returncode == 2
+
+
+def test_runner_env_override_and_removal(tmp_path: Path) -> None:
+    """wrn(env=...) adds or (with None) removes variables for one call, in-process and as a subprocess."""
+    import os
+    from wrnlib import wrn_proc
+    assert wrn(tmp_path, "setup").returncode == 0
+    assert wrn(tmp_path, "join", "claude").returncode == 0
+    for run in (wrn, wrn_proc):
+        assert run(tmp_path, "check", env={"WARREN_AGENT": "claude"}).returncode == 0
+        assert run(tmp_path, "check", env={"WARREN_AGENT": None}).returncode == 2  # who? no agent given
+    assert "WARREN_AGENT" not in os.environ and os.environ["WARREN_NO_WATCH"] == "1"

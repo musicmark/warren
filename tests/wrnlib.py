@@ -51,8 +51,9 @@ def sibling(name: str):
 
 
 def clean_env(extra: dict | None = None) -> dict:
-    """The (already isolated) environment for a child process."""
-    return {**os.environ, **(extra or {})}
+    """The (already isolated) environment for a child process. A None value in `extra` removes that variable."""
+    env = {**os.environ, **(extra or {})}
+    return {k: v for k, v in env.items() if v is not None}
 
 
 def _first_command(args: tuple[str, ...]) -> str | None:
