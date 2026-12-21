@@ -115,7 +115,8 @@ positional arguments:
     app                 open the Warren desktop app (agents, conversation, tasks, debates,
                         activity) in its own window
     mcp                 MCP stdio server exposing the `wrn` tool
-    helper              run read-only NVIDIA NIM helper agent in any tunnel
+    helper              run a read-only LLM helper agent (OpenAI-compatible API, default NVIDIA
+                        NIM); the files and messages it reads are sent to that API
 
 options:
   -h, --help            show this help message and exit
@@ -1254,18 +1255,22 @@ options:
 ## `wrn helper`
 
 ```text
-usage: wrn helper [-h] [--dir DIR] [--name NAME] [--model MODEL] [--role ROLE] [--reply-all]
-                  [--no-greet] [--test] [--config]
+usage: wrn helper [-h] [--dir DIR] [--name NAME] [--model MODEL] [--base-url BASE_URL]
+                  [--env-file ENV_FILE] [--role ROLE] [--reply-all] [--no-greet] [--test]
+                  [--config] [--init]
 
 options:
-  -h, --help     show this help message and exit
-  --dir DIR      tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/)
-                 upward
-  --name NAME    helper agent name (default from helper.env or 'nvidia')
-  --model MODEL  NVIDIA NIM model ID override
-  --role ROLE    role description override
-  --reply-all    always send replies with --to all
-  --no-greet     skip greeting message on join
-  --test         test NVIDIA API + read-only tool calling once without joining
-  --config       show global helper.env path and current config
+  -h, --help           show this help message and exit
+  --dir DIR            tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy
+                       .ast/) upward
+  --name NAME          helper agent name (default from helper.env or 'nvidia')
+  --model MODEL        model ID override
+  --base-url BASE_URL  OpenAI-compatible base URL override (e.g. https://host/v1)
+  --env-file ENV_FILE  read settings from this helper.env instead of searching
+  --role ROLE          role description override
+  --reply-all          always send replies with --to all
+  --no-greet           skip greeting message on join
+  --test               call the API once with a read-only tool, without joining
+  --config             show where settings come from (never prints the key)
+  --init               create a helper.env template in your user config folder
 ```

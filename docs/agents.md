@@ -203,6 +203,7 @@ wrn helper              # join the tunnel and answer messages; Ctrl+C leaves cle
 ```
 
 `helper.env` lives in `%APPDATA%\warren\helper.env` on Windows and `~/.config/warren/helper.env` elsewhere.
+Every setting is listed in [`helper.env.example`](../helper.env.example).
 
 **Settings**, first match wins: command-line flags (`--model`, `--base-url`, `--name`, `--role`, `--env-file`),
 then environment variables, then one `helper.env` (`--env-file`, else `$WARREN_HELPER_ENV`, else the user config
