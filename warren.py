@@ -2120,14 +2120,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int, default=0, help="default: any free port")
     p.add_argument("--no-window", action="store_true", help="just print the URL and serve until Ctrl+C")
     add_sub(sub, "mcp", help="MCP stdio server exposing the `wrn` tool")
-    p = add_sub(sub, "helper", help="run read-only NVIDIA NIM helper agent in any tunnel")
+    p = add_sub(sub, "helper", help="run a read-only LLM helper agent (OpenAI-compatible API, default NVIDIA NIM); the files and messages it reads are sent to that API")
     p.add_argument("--name", default=None, help="helper agent name (default from helper.env or 'nvidia')")
-    p.add_argument("--model", default=None, help="NVIDIA NIM model ID override")
+    p.add_argument("--model", default=None, help="model ID override")
+    p.add_argument("--base-url", default=None, help="OpenAI-compatible base URL override (e.g. https://host/v1)")
+    p.add_argument("--env-file", default=None, help="read settings from this helper.env instead of searching")
     p.add_argument("--role", default=None, help="role description override")
     p.add_argument("--reply-all", action="store_true", help="always send replies with --to all")
     p.add_argument("--no-greet", action="store_true", help="skip greeting message on join")
-    p.add_argument("--test", action="store_true", help="test NVIDIA API + read-only tool calling once without joining")
-    p.add_argument("--config", action="store_true", help="show global helper.env path and current config")
+    p.add_argument("--test", action="store_true", help="call the API once with a read-only tool, without joining")
+    p.add_argument("--config", action="store_true", help="show where settings come from (never prints the key)")
+    p.add_argument("--init", action="store_true", help="create a helper.env template in your user config folder")
     return parser
 
 
@@ -2166,10 +2169,13 @@ def main(argv: list[str] | None = None) -> int:
                     name=a.name,
                     model=a.model,
                     role=a.role,
+                    base_url=a.base_url,
+                    env_file=a.env_file,
                     reply_all=a.reply_all,
                     greet=not a.no_greet,
                     test_only=a.test,
                     show_config=a.config,
+                    init=a.init,
                 )
             except RuntimeError as exc:
                 raise AstError(str(exc)) from exc
