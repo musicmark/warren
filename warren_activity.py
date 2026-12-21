@@ -1192,7 +1192,7 @@ def watch_run(root: Path) -> int:
         stop.unlink()
     except OSError:
         pass
-    (d / "watch.pid").write_text(str(os.getpid()), encoding="utf-8")
+    W._write_text(d / "watch.pid", str(os.getpid()))  # informational only: liveness is the flock on watch.lock
     prune(root, int(W._config(root).get("activity_days", KEEP_DAYS)))
     project = root.parent
     snaps: dict[Path, dict] = {}
@@ -1202,42 +1202,12 @@ def watch_run(root: Path) -> int:
         while True:
             if stop.exists() or not (root / ".lock").exists():
                 break
-            agents = W._agents(root)
-            if not any(a and not a.get("stale") for a in agents.values()):
-                idle_since = idle_since or time.time()
-                if time.time() - idle_since > IDLE_EXIT_SEC:
-                    break
-            else:
-                idle_since = None
-            bases: list[tuple[Path, str | None]] = [(project, None)]
-            wt = root / "worktrees"
-            if wt.is_dir():
-                bases += [(p, p.name) for p in sorted(wt.iterdir()) if p.is_dir()]
-            recent.refresh()
-            locks = W._read_json(root / "locks.json", {}) or {}
-            for base, owner in bases:
-                try:
-                    cur, codes = _snapshot(base)
-                except OSError:
-                    continue
-                prev = snaps.get(base)
-                snaps[base] = cur
-                if prev is None:
-                    continue  # first look at this folder: remember it, record nothing
-                changed = _diff(prev, cur, base, _git_ok(base))
-                if not changed:
-                    continue
-                by_agent: dict[str, list[str]] = {}
-                for rel in changed:
-                    who = owner or recent.who(rel, locks)
-                    by_agent.setdefault(who, []).append(rel)
-                for who, files in by_agent.items():
-                    stats = _numstat(base, files, codes)
-                    shown = [f"{f}({stats.get(f, 'changed')})" for f in files[:5]]
-                    more = _t("act.more", n=len(files) - 5) if len(files) > 5 else ""
-                    kind = norm_kind((agents.get(who) or {}).get("kind")) if who in agents else ""
-                    append(root, {"ts": _ts(), "agent": who, "kind": kind, "source": "watch", "phase": "change", "tool": "edit",
-                                  "summary": _clip(_t("act.files", n=len(files)) + ", ".join(shown) + more), "files": files[:50]})
+            try:
+                idle_since = _watch_tick(root, project, snaps, recent, idle_since)
+            except _StopWatch:
+                break
+            except Exception as e:  # one bad pass (vanished folder, busy tunnel, odd file) must not kill the watcher
+                W._warn_once(f"watch:{type(e).__name__}", f"watch: {type(e).__name__}: {e}")
             time.sleep(POLL_SEC)
     finally:
         try:
@@ -1249,13 +1219,60 @@ def watch_run(root: Path) -> int:
     return 0
 
 
+class _StopWatch(Exception):
+    pass
+
+
+def _watch_tick(root: Path, project: Path, snaps: dict, recent, idle_since: float | None) -> float | None:
+    agents = W._agents(root)
+    if not any(a and not a.get("stale") for a in agents.values()):
+        idle_since = idle_since or time.time()
+        if time.time() - idle_since > IDLE_EXIT_SEC:
+            raise _StopWatch
+    else:
+        idle_since = None
+    bases: list[tuple[Path, str | None]] = [(project, None)]
+    wt = root / "worktrees"
+    if wt.is_dir():
+        bases += [(p, p.name) for p in sorted(wt.iterdir()) if p.is_dir()]
+    recent.refresh()
+    locks = W._read_json(root / "locks.json", {}) or {}
+    for base, owner in bases:
+        try:
+            cur, codes = _snapshot(base)
+        except OSError:
+            continue
+        prev = snaps.get(base)
+        snaps[base] = cur
+        if prev is None:
+            continue  # first look at this folder: remember it, record nothing
+        changed = _diff(prev, cur, base, _git_ok(base))
+        if not changed:
+            continue
+        by_agent: dict[str, list[str]] = {}
+        for rel in changed:
+            who = owner or recent.who(rel, locks)
+            by_agent.setdefault(who, []).append(rel)
+        for who, files in by_agent.items():
+            stats = _numstat(base, files, codes)
+            shown = [f"{f}({stats.get(f, 'changed')})" for f in files[:5]]
+            more = _t("act.more", n=len(files) - 5) if len(files) > 5 else ""
+            kind = norm_kind((agents.get(who) or {}).get("kind")) if who in agents else ""
+            append(root, {"ts": _ts(), "agent": who, "kind": kind, "source": "watch", "phase": "change", "tool": "edit",
+                          "summary": _clip(_t("act.files", n=len(files)) + ", ".join(shown) + more), "files": files[:50]})
+    return idle_since
+
+
 def cmd_watch(root: Path, action: str) -> int:
     if action == "run":
         return watch_run(root)
     if action == "status":
         on = watch_running(root)
-        pid = (root / ACTIVITY / "watch.pid")
-        print(f"[wrn] watch: {'running (pid ' + pid.read_text(encoding='utf-8').strip() + ')' if on and pid.exists() else 'running' if on else 'stopped'}")
+        try:
+            pid = (root / ACTIVITY / "watch.pid").read_text(encoding="utf-8").strip() if on else ""
+        except OSError:  # the watcher removes it on exit: a race, not an error
+            pid = ""
+        print(f"[wrn] watch: {'running (pid ' + pid + ')' if pid else 'running' if on else 'stopped'}")
         return 0
     if action == "start":
         if watch_running(root):
