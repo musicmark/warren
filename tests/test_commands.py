@@ -174,3 +174,17 @@ def test_runner_env_override_and_removal(tmp_path: Path) -> None:
         assert run(tmp_path, "check", env={"WARREN_AGENT": "claude"}).returncode == 0
         assert run(tmp_path, "check", env={"WARREN_AGENT": None}).returncode == 2  # who? no agent given
     assert "WARREN_AGENT" not in os.environ and os.environ["WARREN_NO_WATCH"] == "1"
+
+
+def test_until_retries_transient_read_errors() -> None:
+    from wrnlib import until
+    calls = iter([PermissionError(13, "in use"), ValueError("half-written"), "ok"])
+
+    def pred():
+        v = next(calls)
+        if isinstance(v, Exception):
+            raise v
+        return v
+    assert until(pred, timeout=5, interval=0) == "ok"
+    with pytest.raises(PermissionError):
+        until(lambda: (_ for _ in ()).throw(PermissionError(13, "x")), timeout=0.05, interval=0.01)

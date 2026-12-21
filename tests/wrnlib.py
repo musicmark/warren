@@ -184,12 +184,17 @@ def until(pred, timeout: float = 15.0, interval: float = 0.05):
     """Poll `pred()` until it returns something truthy (returned) or `timeout` passes (then the last value).
 
     Use this instead of a fixed sleep when waiting for a child process to reach a state: fixed sleeps are what make
-    tests flaky on slow CI machines.
+    tests flaky on slow CI machines. Transient read errors (a file being replaced) count as "not yet".
     """
     import time
     deadline = time.monotonic() + timeout
     while True:
-        value = pred()
+        try:
+            value = pred()
+        except (OSError, ValueError):  # a file caught mid-replace (Windows: PermissionError) or half-written JSON
+            if time.monotonic() >= deadline:
+                raise
+            value = None
         if value or time.monotonic() >= deadline:
             return value
         time.sleep(interval)
