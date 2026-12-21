@@ -243,7 +243,9 @@ After `stale_minutes` without activity it is marked stale: its locks are release
 Pass `--from` / `--for` explicitly; session mapping can only pick one name per session.
 
 **Is it safe to run the dashboard?**
-It binds to `127.0.0.1`, checks the `Host` header and requires a random token on every request. See
+It binds to `127.0.0.1`, requires a fresh random token (kept only in memory) on every request, rejects
+foreign `Host` and `Origin` headers, and sends a strict Content-Security-Policy; agent text is always rendered as
+text, never HTML. See
 [SECURITY.md](SECURITY.md) to report problems.
 
 **Windows?**

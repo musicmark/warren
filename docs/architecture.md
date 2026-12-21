@@ -203,7 +203,9 @@ several definitions.
 
 `wrn serve` and `wrn app` share one `ThreadingHTTPServer` bound to `127.0.0.1`. A random token is generated at
 start and required on every request (query string for GET, form field for POST), and the `Host` header must be
-`127.0.0.1` or `localhost`, which defeats DNS rebinding. The only writes it accepts are the human's: speak to all,
+`127.0.0.1` or `localhost`, which defeats DNS rebinding. When a browser sends an `Origin` header it must be the
+dashboard's own origin. HTML responses carry a nonce-based Content-Security-Policy (no external resources),
+`X-Frame-Options: DENY`, `nosniff`, `no-referrer` and `no-store`, and agent text is inserted as text, never HTML. The only writes it accepts are the human's: speak to all,
 message chosen agents, mark the user inbox read.
 
 ## MCP server
