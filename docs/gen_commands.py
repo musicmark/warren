@@ -31,9 +31,18 @@ Every command accepts `--dir DIR` to point at a tunnel explicitly. Otherwise War
 Message bodies: `--body TEXT`, `--body -` (read stdin), or `--file PATH` where offered.
 If a required body is not given, it is read from stdin.
 
-Exit codes used across commands: `0` success, `2` error (bad arguments, unknown item, empty body...), `3` conflict
-(taken name, someone else's lock or task, debate still open), `124` timeout (`wait`, `floor request`, `shell --timeout`),
-`125` the agent you were watching stopped answering (`wait --rule2 --watch`).
+Errors are printed as `[wrn] error: ...` with a `hint:` line (including "did you mean" for misspelt commands and
+agent names). Exit codes used across commands:
+
+| Code | Meaning |
+|---|---|
+| `0` | success |
+| `1` | operating-system error, or `wrn doctor` found a failure |
+| `2` | usage error: bad arguments, unknown item, empty body, ... |
+| `3` | conflict: taken name, someone else's lock or task, debate still open, ... |
+| `124` | timeout (`wait`, `floor request`, `shell --timeout`) |
+| `125` | the agent you were watching stopped answering (`wait --rule2 --watch`) |
+| `130` | interrupted with Ctrl+C |
 """
 
 

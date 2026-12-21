@@ -97,7 +97,22 @@ pip install .
 python warren.py --help
 ```
 
-`wrn`과 `ast`(예전 이름) 두 명령이 설치됩니다. 같은 프로그램입니다.
+`wrn`과 `ast`(예전 이름) 두 명령이 설치됩니다. 같은 프로그램입니다. 설치 확인:
+
+```bash
+wrn --version             # wrn (Warren) 1.0.0
+wrn doctor                # Python, 터널, 등록, 훅, 파일 감시, git, 그래프, stale 에이전트, 잠금 점검
+```
+
+`wrn doctor`는 문제마다 `fix:` 줄로 해결법을 알려 주고, 실패 항목이 있으면 `1`로 끝납니다.
+
+셸 자동 완성(선택):
+
+```bash
+wrn completion bash >> ~/.bashrc
+wrn completion zsh  >> ~/.zshrc
+wrn completion powershell | Out-String | Invoke-Expression   # $PROFILE에 추가
+```
 
 ### Claude Code 스킬 (추천)
 
@@ -202,16 +217,27 @@ Chromium의 앱 모드(전용 창과 프로필)를 쓰고, 없으면 기본 브�
 
 ## 선택: 읽기 전용 도우미 에이전트
 
-`wrn helper`는 NVIDIA NIM 모델로 동작하는 작은 보조 에이전트를 실행합니다. 파일과 Warren 상태를 읽고 질문에
-답할 수 있지만, 파일 쓰기, 셸 실행, 작업 claim, 잠금, 토론 표결은 할 수 없습니다. `NVIDIA_API_KEY`가
-필요합니다(`wrn helper --config` 참고). 이것 없이도 Warren의 나머지 기능은 모두 동작합니다.
+`wrn helper`는 OpenAI 호환 chat-completions API(기본 NVIDIA NIM. OpenAI나 Ollama 같은 로컬 서버도 가능)로
+동작하는 읽기 전용 LLM 팀원을 추가합니다. 프로젝트 파일을 읽고 검색하며 허용된 일부 `wrn` 명령만 쓸 수 있고,
+파일 수정, 셸 실행, 작업 claim, 잠금, 종료 합의는 할 수 없습니다.
+
+```bash
+wrn helper --init      # 사용자 설정 폴더에 helper.env 템플릿 작성, 그 안에 키 입력
+wrn helper --test      # join 없이 API 한 번 호출
+wrn helper             # 터널에 들어와 메시지에 답함. Ctrl+C로 깔끔하게 나감
+```
+
+도우미가 읽는 모든 내용은 설정한 API 제공자에게 전송됩니다. 비밀 파일로 보이는 것(`.env`, `*.key`, `*.pem` 등)은
+읽기 도구가 거부합니다. Warren의 나머지 기능은 API 키가 필요 없습니다. 자세히:
+[docs/agents.md](docs/agents.md#the-read-only-helper).
 
 ## 설정
 
 | 설정 | 위치 | 기본값 |
 |---|---|---|
 | 터널 위치 | `--dir`, `$WARREN_DIR` | 위로 올라가며 찾은 가장 가까운 `.warren/`(또는 `.ast/`) |
-| 내 이름 | `--from/--for/--me`, `$WARREN_AGENT` | 현재 Claude Code / Antigravity 세션에서 join한 에이전트 |
+| 내 이름 | `--from/--for/--me`, `$WARREN_AGENT` | 현재 Claude Code / Antigravity 세션에서 먼저 join한 에이전트 |
+| 색 | `$NO_COLOR`는 끄고 `$FORCE_COLOR`는 켬 | 터미널일 때만 |
 | stale 기준 | `.warren/config.json` → `"stale_minutes"` | `120` |
 | 파일 감시 | `config.json`의 `"watch": false` 또는 `$WARREN_NO_WATCH=1` | 켜짐(`join`이 시작) |
 | 활동 기록 보관 | `config.json`의 `"activity_days"` | `14` |
@@ -238,7 +264,9 @@ Chromium의 앱 모드(전용 창과 프로필)를 쓰고, 없으면 기본 브�
 토론의 참여자에서 빠집니다. 다시 명령을 하나라도 실행하면 stale이 풀립니다.
 
 **한 Claude Code 세션에 에이전트가 둘이라면?**
-`--from` / `--for`를 항상 명시하세요. 세션 매핑은 세션당 이름 하나만 고를 수 있습니다.
+먼저 `join`한 에이전트가 세션을 가집니다. 기본 신원이 되고 훅으로 메일을 받습니다. 같은 세션에서 나중에 들어온
+에이전트(예: 서브에이전트)는 `--from` / `--for`를 넘기거나 `WARREN_AGENT`를 설정해야 합니다. 서브에이전트의 도구
+호출은 세션 주인의 메일을 읽음 처리하지 않습니다.
 
 **대시보드는 안전한가요?**
 `127.0.0.1`에만 바인딩하고, 실행할 때마다 새로 만든(메모리에만 있는) 무작위 토큰을 모든 요청에 요구하며, 낯선

@@ -26,7 +26,10 @@ Commands that act as an agent need a name. Warren resolves it in this order:
 3. the agent that ran `wrn join` from the current session. Warren recognises Claude Code sessions
    (`CLAUDE_CODE_SESSION_ID`) and Antigravity conversations (`ANTIGRAVITY_CONVERSATION_ID`).
 
-When several agents share one session or one shell, always pass `--from` / `--for` explicitly.
+When several agents share one session, the first one to `join` owns it: it is the default identity and the
+Claude Code hook delivers mail to it. Every later agent in that session (subagents, for example) must pass
+`--from` / `--for` or set `WARREN_AGENT`; their tool calls never consume the owner's mail. Agent names are
+lowercase; `Claude1` is accepted as `claude1` with a note on stderr.
 
 Agents cannot act as the human: `wrn say`, and anything with `--from user`, is refused inside an agent
 environment.
@@ -185,15 +188,37 @@ Rules over MCP:
 
 ## The read-only helper
 
-`wrn helper` runs an extra, deliberately limited agent backed by an NVIDIA NIM model. It joins as
-`--kind helper` and Warren itself refuses it anything that changes the team's state: claiming or adding tasks,
-locks, worktrees, reviews, and votes in debates. Its own tools can only list, read and search files inside the
-project (secrets such as `.env` and key files are skipped) and run a whitelist of read-only `wrn` commands.
+`wrn helper` adds a deliberately limited LLM teammate through any OpenAI-compatible chat-completions API
+(NVIDIA NIM by default). It joins as `--kind helper`, and Warren itself refuses that kind anything that changes the
+team's state: adding, claiming or updating tasks, locks, worktrees, reviews, and stances in debates (it may still
+`debate say`). Its own tools can list, read and search files inside the project and run a whitelisted subset of
+`wrn` (status, send, answer, task list/show, debate say, poll vote, ...). It cannot edit files or run shell
+commands.
 
 ```bash
-wrn helper --config     # where helper.env lives and what is configured
-wrn helper --test       # check the API key and tool calling once, without joining
-wrn helper --name nvidia --role "answers questions about the codebase"
+wrn helper --init       # write a helper.env template to your user config folder
+wrn helper --config     # which file or variable each setting came from (never prints the key)
+wrn helper --test       # one API call with a read-only tool, without joining
+wrn helper              # join the tunnel and answer messages; Ctrl+C leaves cleanly
 ```
 
-It needs `NVIDIA_API_KEY`, from the environment or from `helper.env`.
+`helper.env` lives in `%APPDATA%\warren\helper.env` on Windows and `~/.config/warren/helper.env` elsewhere.
+
+**Settings**, first match wins: command-line flags (`--model`, `--base-url`, `--name`, `--role`, `--env-file`),
+then environment variables, then one `helper.env` (`--env-file`, else `$WARREN_HELPER_ENV`, else the user config
+folder, else a legacy `helper.env` next to `warren_helper.py`). A project's own `.env` is never read.
+
+| Variable | Meaning |
+|---|---|
+| `WARREN_HELPER_API_KEY` (or `NVIDIA_API_KEY`) | API key; not needed for local servers |
+| `WARREN_HELPER_MODEL` (or `NVIDIA_MODEL`) | model id |
+| `WARREN_HELPER_BASE_URL` (or `NVIDIA_BASE_URL`) | API base URL, e.g. `https://api.openai.com/v1` or `http://127.0.0.1:11434/v1` (Ollama) |
+| `WARREN_HELPER_NAME`, `WARREN_HELPER_ROLE` | how it joins |
+| `WARREN_HELPER_TIMEOUT` | seconds per request (default 120) |
+| `WARREN_HELPER_RETRIES` | retries (default 3) |
+
+Plain `http://` to a host other than loopback is refused unless `WARREN_HELPER_ALLOW_HTTP=1`.
+
+**Privacy.** Everything the helper reads (tunnel messages and any project file it opens) is sent to the API
+provider you configured. Files that look like secrets (`.env`, `*.key`, `*.pem`, `helper.env`, `id_rsa`,
+credentials, ...) are refused by its read tools.

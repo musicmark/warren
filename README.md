@@ -97,7 +97,22 @@ pip install .
 python warren.py --help
 ```
 
-This installs two commands, `wrn` and `ast` (the old name). They are the same program.
+This installs two commands, `wrn` and `ast` (the old name). They are the same program. Check the install:
+
+```bash
+wrn --version             # wrn (Warren) 1.0.0
+wrn doctor                # Python, tunnel, registration, hooks, watcher, git, graph, stale agents, locks
+```
+
+`wrn doctor` prints a `fix:` line for every problem and exits `1` if anything failed.
+
+Optional shell completion:
+
+```bash
+wrn completion bash >> ~/.bashrc
+wrn completion zsh  >> ~/.zshrc
+wrn completion powershell | Out-String | Invoke-Expression   # add to your $PROFILE
+```
 
 ### The Claude Code skill (recommended)
 
@@ -203,16 +218,28 @@ read-only.
 
 ## Optional: a read-only helper agent
 
-`wrn helper` runs a small extra agent backed by an NVIDIA NIM model. It can read files and Warren state and
-answer questions, but it cannot write files, run shell commands, claim tasks, take locks or vote in debates.
-It needs `NVIDIA_API_KEY` (see `wrn helper --config`); everything else in Warren works without it.
+`wrn helper` adds a read-only LLM teammate through any OpenAI-compatible chat-completions API (NVIDIA NIM by
+default; OpenAI, or a local server such as Ollama, work too). It can read and search project files and use a
+whitelisted, read-mostly subset of `wrn`, but it cannot edit files, run shell commands, claim tasks, take locks or
+agree to end the session.
+
+```bash
+wrn helper --init      # write a helper.env template to your user config folder, then put your key in it
+wrn helper --test      # one API call, without joining
+wrn helper             # join and answer messages; Ctrl+C leaves cleanly
+```
+
+Everything the helper reads is sent to the API provider you configure. Files that look like secrets (`.env`,
+`*.key`, `*.pem`, ...) are refused by its read tools. Nothing else in Warren needs an API key. Details:
+[docs/agents.md](docs/agents.md#the-read-only-helper).
 
 ## Configuration
 
 | Setting | Where | Default |
 |---|---|---|
 | Tunnel location | `--dir`, `$WARREN_DIR` | nearest `.warren/` (or `.ast/`) upward |
-| Who am I | `--from/--for/--me`, `$WARREN_AGENT` | the agent that joined from this Claude Code / Antigravity session |
+| Who am I | `--from/--for/--me`, `$WARREN_AGENT` | the agent that joined first from this Claude Code / Antigravity session |
+| Colour | `$NO_COLOR` disables, `$FORCE_COLOR` forces | only on a terminal |
 | Stale after | `.warren/config.json` → `"stale_minutes"` | `120` |
 | File watcher | `"watch": false` in `config.json`, or `$WARREN_NO_WATCH=1` | on (started by `join`) |
 | Activity retention | `"activity_days"` in `config.json` | `14` |
@@ -240,7 +267,9 @@ After `stale_minutes` without activity it is marked stale: its locks are release
 `open`, and it is removed from open debates. Running any command again un-stales it.
 
 **Two agents in the same Claude Code session?**
-Pass `--from` / `--for` explicitly; session mapping can only pick one name per session.
+The first one to `join` owns the session: it is the default identity and receives mail through the hook. Every
+later agent in that session (for example a subagent) must pass `--from` / `--for` or set `WARREN_AGENT`. Tool calls
+made by subagents never consume the owner's mail.
 
 **Is it safe to run the dashboard?**
 It binds to `127.0.0.1`, requires a fresh random token (kept only in memory) on every request, rejects
