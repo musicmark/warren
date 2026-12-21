@@ -25,6 +25,7 @@ import hashlib
 import os
 import re
 import sqlite3
+import stat
 import subprocess
 import time
 from collections import defaultdict, deque
@@ -38,8 +39,11 @@ from pathlib import Path
 NO_WINDOW: dict = {"creationflags": 0x08000000} if os.name == "nt" else {}  # CREATE_NO_WINDOW
 
 EXTRACTOR_VERSION = "2"
+SCHEMA_VERSION = 1
 MAX_FILE_BYTES = 1_000_000
 REFRESH_THROTTLE_SEC = 2.0
+BUSY_TIMEOUT_SEC = 30.0
+RACY_NS = 2_000_000_000  # a file modified this recently may change again within the same mtime tick
 LANGS = {
     ".py": "python", ".pyi": "python",
     ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js",
@@ -50,9 +54,131 @@ LANGS = {
 }
 SKIP_DIRS = {".git", ".warren", ".ast", "node_modules", "__pycache__", ".venv", "venv", "env", "dist", "build", "target",
              ".next", ".nuxt", ".mypy_cache", ".pytest_cache", ".tox", ".idea", ".vscode", "vendor", "bin", "obj"}
+TRACKED_SKIP_DIRS = {".git", ".warren", ".ast", "node_modules", "vendor"}
 GRAPH_IGNORE = ("graph.db", "graph.db-wal", "graph.db-shm", "graph.lock")
 CONTAINERS = ("class", "interface", "impl")
-SEVERITY_ORDER = {"높음": 0, "중간": 1, "낮음": 2}
+SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
+
+# User-facing text, per tunnel language (see warren.py `t()` / `add_messages()`); keys are prefixed "graph.".
+MESSAGES = {
+    "en": {
+        "graph.indexed": "[wrn graph] {view}: {files} files ({parsed} newly parsed)  {path}",
+        "graph.indexed_total": "[wrn graph] done in {sec}s",
+        "graph.indexed_errors": " · {n} files did not parse (`wrn graph stats` lists them)",
+        "graph.err.no_view": "no view {view!r} (views: {views})",
+        "graph.err.changes_needs_agent": "changes needs an agent with a worktree (--agent <name>); agents working in the main checkout have no separate delta",
+        "graph.err.not_found": "symbol '{target}' not found (view {view}). Try `wrn graph search {target}`",
+        "graph.stats.errors": "parse errors: {n}",
+        "graph.stats.db": "graph.db: {mb} MB",
+        "graph.search.none": "[wrn graph] no symbol matches '{pattern}' (view {view})",
+        "graph.change.added": "added", "graph.change.removed": "removed", "graph.change.moved": "moved",
+        "graph.change.sig": "signature", "graph.change.body": "body",
+        "graph.changes.none": "[wrn graph] {agent}: no symbol differs from base",
+        "graph.what.added": "added", "graph.what.removed": "removed", "graph.what.moved": "moved",
+        "graph.what.sig": "changed the signature of", "graph.what.body": "changed the body of",
+        "graph.sev.high": "high", "graph.sev.medium": "medium", "graph.sev.low": "low",
+        "graph.conflict.same": "{a} and {b} both changed {path}:{qual}",
+        "graph.conflict.uses": "{a} {what} {path}:{qual}, which {b} uses in {upath}:{line} ({src}), a file {b} is editing",
+        "graph.conflict.locked": "{a} {what} {path}:{qual}, which is used in {upath}:{line}, locked by {b}",
+        "graph.conflicts.none": "[wrn graph] no conflicts (agents with a worktree: {agents})",
+        "graph.conflicts.notify": "[wrn graph conflict]",
+        "graph.source.more_lines": "… {n} more lines (--max-lines)",
+        "graph.source.more_defs": "[wrn graph] showing 3 of {n} symbols with that name; narrow it down with path:qual",
+        "graph.callers.count": "{n} references",
+        "graph.callers.ambiguous": "  ({n} definitions share this name: references are matched by name, so some may belong to another one)",
+        "graph.callees.outside": "(outside the repo)",
+        "graph.more": " +{n} more",
+        "graph.impact.head": "── impact of {targets}  (view {view}, depth {depth})",
+        "graph.impact.locked": "locked: {owner}",
+        "graph.impact.editing": "being edited: {agents}",
+        "graph.impact.foot": "files {files} · references {refs}",
+        "graph.impact.ambiguous": " · note: {names} has several definitions with the same name, some results may belong to another one",
+        "graph.lock.called_by": "{file}:{qual} is called from {path}:{line} ({src})",
+        "graph.lock.calls": "{file}:{qual} calls {path}:{target}",
+        "graph.lock.locked_by": "{text} — {path} is locked by {owner}",
+        "graph.lock.edited_by": "{text} — {path} is being edited in {agent}'s worktree",
+        "graph.lock.notify": "[wrn graph] {me} locked {keys}. That code is linked to your work:",
+        "graph.review.head": "## Impact (wrn graph)",
+        "graph.review.used": "used in {n} other files",
+        "graph.review.ambiguous": " ({n} definitions share this name: some uses may be of another one)",
+        "graph.review.more_symbols": "- … and {n} more symbols",
+    },
+    "ko": {
+        "graph.indexed": "[wrn graph] {view}: {files} files (새로 파싱 {parsed}개)  {path}",
+        "graph.indexed_total": "[wrn graph] {sec}초 걸림",
+        "graph.indexed_errors": " · 파싱 못 한 파일 {n}개 (`wrn graph stats`에 목록)",
+        "graph.err.no_view": "view {view!r} 없음 (views: {views})",
+        "graph.err.changes_needs_agent": "changes는 worktree가 있는 에이전트가 필요해요 (--agent <이름>). 메인 체크아웃에서 일하는 에이전트는 따로 볼 변경분이 없어요",
+        "graph.err.not_found": "'{target}' 심볼을 찾지 못했어요 (view {view}). `wrn graph search {target}`로 찾아보세요",
+        "graph.stats.errors": "파싱 오류: {n}",
+        "graph.stats.db": "graph.db: {mb} MB",
+        "graph.search.none": "[wrn graph] '{pattern}' 없음 (view {view})",
+        "graph.change.added": "추가", "graph.change.removed": "삭제", "graph.change.moved": "이동",
+        "graph.change.sig": "시그니처 변경", "graph.change.body": "본문 변경",
+        "graph.changes.none": "[wrn graph] {agent}: base와 다른 심볼 없음",
+        "graph.what.added": "추가", "graph.what.removed": "삭제", "graph.what.moved": "이동",
+        "graph.what.sig": "시그니처 변경", "graph.what.body": "본문 변경",
+        "graph.sev.high": "높음", "graph.sev.medium": "중간", "graph.sev.low": "낮음",
+        "graph.conflict.same": "{a}와 {b}가 같은 심볼 {path}:{qual}을(를) 둘 다 고침",
+        "graph.conflict.uses": "{a}가 {path}:{qual}을(를) {what}했는데, {b}가 고친 {upath}:{line} ({src})에서 쓰고 있음",
+        "graph.conflict.locked": "{a}가 {path}:{qual}을(를) {what}했는데, {b}가 잠근 {upath}:{line}에서 쓰고 있음",
+        "graph.conflicts.none": "[wrn graph] 충돌 없음 (worktree 있는 에이전트: {agents})",
+        "graph.conflicts.notify": "[wrn graph 충돌]",
+        "graph.source.more_lines": "… {n}줄 더 있음 (--max-lines)",
+        "graph.source.more_defs": "[wrn graph] 같은 이름 {n}개 중 3개만 표시. path:qual로 좁히세요",
+        "graph.callers.count": "{n}곳",
+        "graph.callers.ambiguous": "  (같은 이름의 정의 {n}개: 이름 기준으로 찾아서 다른 심볼의 호출이 섞일 수 있음)",
+        "graph.callees.outside": "(저장소 밖)",
+        "graph.more": " 외 {n}개",
+        "graph.impact.head": "── {targets}의 영향 범위  (view {view}, 깊이 {depth})",
+        "graph.impact.locked": "잠금: {owner}",
+        "graph.impact.editing": "수정 중: {agents}",
+        "graph.impact.foot": "파일 {files} · 참조 {refs}",
+        "graph.impact.ambiguous": " · 주의: {names}은(는) 같은 이름의 정의가 여러 개라 일부는 다른 심볼일 수 있음",
+        "graph.lock.called_by": "{file}:{qual}을(를) {path}:{line} ({src})가 호출",
+        "graph.lock.calls": "{file}:{qual}이(가) {path}:{target}을(를) 호출",
+        "graph.lock.locked_by": "{text} — {path}은(는) {owner}가 잠금 중",
+        "graph.lock.edited_by": "{text} — {path}은(는) {agent}의 worktree에서 수정 중",
+        "graph.lock.notify": "[wrn graph] {me}가 {keys}을(를) 잠갔습니다. 당신 작업과 코드로 연결돼 있어요:",
+        "graph.review.head": "## 영향 범위 (wrn graph)",
+        "graph.review.used": "다른 파일 {n}곳에서 사용",
+        "graph.review.ambiguous": " (이름이 같은 정의 {n}개: 일부는 다른 심볼일 수 있음)",
+        "graph.review.more_symbols": "- … 외 {n}개 심볼",
+    },
+}
+_lang = "en"
+_core = None
+
+
+def _use_lang(root: Path, core) -> None:
+    """Pick the output language once per command. Uses warren.py's i18n (`add_messages` / `t`) when it has it;
+    otherwise the same rule on its own: $WARREN_LANG / $AST_LANG, then .warren/config.json "lang", then Korean
+    if the tunnel's PROTOCOL.md is Korean, else English."""
+    global _lang, _core
+    if hasattr(core, "add_messages") and hasattr(core, "t"):
+        core.add_messages(MESSAGES)
+        _core = core
+        return
+    _core = None
+    lang = os.environ.get("WARREN_LANG") or os.environ.get("AST_LANG")
+    if not lang:
+        try:
+            lang = (core._read_json(root / "config.json", {}) or {}).get("lang")
+        except Exception:
+            lang = None
+    if not lang:
+        try:
+            lang = "ko" if re.search(r"[\uac00-\ud7a3]", (root / "PROTOCOL.md").read_text(encoding="utf-8")) else "en"
+        except OSError:
+            lang = "en"
+    _lang = lang if lang in MESSAGES else "en"
+
+
+def _t(key: str, **fmt) -> str:
+    if _core is not None:
+        return _core.t(key, **fmt)
+    text = MESSAGES.get(_lang, {}).get(key) or MESSAGES["en"].get(key, key)
+    return text.format(**fmt) if fmt else text
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
@@ -277,7 +403,7 @@ _STRIP["c"] = _STRIP["cpp"]
 _STRIP_RE = {k: re.compile(v, re.S | re.M) for k, v in _STRIP.items()}
 
 _CALL_RE = re.compile(
-    r"(?P<new>\bnew\s+)?(?P<recv>(?:[A-Za-z_$][\w$]*\s*(?:\.|::|\?\.|->)\s*)*)(?P<name>[A-Za-z_$][\w$]*)\s*(?:::<[^>]*>|<[\w$.,\s\[\]]*>)?\s*\(")
+    r"(?<![\w$])(?P<new>new\s+)?(?P<recv>(?:[A-Za-z_$][\w$]*\s*(?:\.|::|\?\.|->)\s*)*)(?P<name>[A-Za-z_$][\w$]*)\s*(?:::<[^>]*>|<[\w$.,\s\[\]]*>)?\s*\(")
 _IMPORTS = {
     "js": [re.compile(r"^\s*import\s+(?:type\s+)?(?P<what>[^'\";]*?)\s*from\s*['\"](?P<mod>[^'\"]+)['\"]", re.M),
            re.compile(r"^\s*import\s*['\"](?P<mod>[^'\"]+)['\"]", re.M),
@@ -511,11 +637,43 @@ def extract(lang: str, text: str) -> tuple[list[tuple], list[tuple]]:
 # ── storage ───────────────────────────────────────────────────────────────────
 
 def open_db(root: Path) -> sqlite3.Connection:
+    """Open (and create or migrate) <tunnel>/graph.db. The graph is a cache: a file that is not a usable
+    SQLite database is moved aside to graph.db.corrupt and rebuilt instead of failing every command."""
     _ensure_gitignore(root)
-    conn = sqlite3.connect(str(root / "graph.db"), timeout=30, isolation_level=None)
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
-    conn.executescript(SCHEMA)
+    db = root / "graph.db"
+    try:
+        return _connect(db)
+    except sqlite3.OperationalError:
+        raise  # locked, read-only, disk full: not a reason to throw the cache away
+    except sqlite3.DatabaseError:
+        for suffix in ("", "-wal", "-shm"):
+            p = Path(str(db) + suffix)
+            if p.exists():
+                os.replace(p, Path(str(p) + ".corrupt"))
+        return _connect(db)
+
+
+def _connect(db: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(db), timeout=BUSY_TIMEOUT_SEC, isolation_level=None)
+    try:
+        conn.execute(f"PRAGMA busy_timeout={int(BUSY_TIMEOUT_SEC * 1000)}")
+        conn.execute("PRAGMA journal_mode=WAL")  # readers never wait for the writer; harmless if the FS refuses WAL
+        conn.execute("PRAGMA synchronous=NORMAL")
+        if conn.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                if conn.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:  # another process may have won
+                    for stmt in SCHEMA.split(";"):
+                        if stmt.strip():
+                            conn.execute(stmt)
+                    conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
@@ -546,12 +704,18 @@ def _set_meta(conn: sqlite3.Connection, k: str, v: str) -> None:
     conn.execute("INSERT OR REPLACE INTO meta(k, v) VALUES(?, ?)", (k, v))
 
 
+def _decode(data: bytes) -> str:
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):  # UTF-16 with BOM (common for C# / C++ files saved by Visual Studio)
+        return data.decode("utf-16", "replace")
+    return data.decode("utf-8-sig", "replace")
+
+
 def _ensure_blob(conn: sqlite3.Connection, blob: str, lang: str, data: bytes) -> bool:
     if conn.execute("SELECT 1 FROM blobs WHERE blob=?", (blob,)).fetchone():
         return False
     err = None
     try:
-        syms, refs = extract(lang, data.decode("utf-8", "replace"))
+        syms, refs = extract(lang, _decode(data))
     except Exception as e:  # a file that does not parse still gets a row, so it is not retried every time
         syms, refs, err = [], [], f"{type(e).__name__}: {e}"[:200]
     conn.execute("INSERT INTO blobs(blob, lang, error) VALUES(?, ?, ?)", (blob, lang, err))
@@ -560,10 +724,14 @@ def _ensure_blob(conn: sqlite3.Connection, blob: str, lang: str, data: bytes) ->
     return True
 
 
-def _list_files(path: Path) -> list[str]:
+def _list_files(path: Path) -> tuple[list[str], bool]:
+    """Source files of a checkout, relative posix paths, and whether git listed them.
+    git decides what belongs to the project (tracked + untracked-but-not-ignored); without git, a directory
+    walk skips the usual dependency/build/cache directories."""
     r = subprocess.run(["git", "-C", str(path), "ls-files", "-co", "--exclude-standard", "-z"],
                        capture_output=True, check=False, **NO_WINDOW)
-    if r.returncode == 0:
+    is_git = r.returncode == 0
+    if is_git:
         rels = [x for x in r.stdout.decode("utf-8", "replace").split("\0") if x]
     else:
         rels = []
@@ -576,14 +744,41 @@ def _list_files(path: Path) -> list[str]:
         rel = rel.replace("\\", "/")
         if rel.startswith("./"):
             rel = rel[2:]
-        if _wanted(rel):
+        if _wanted(rel, tracked=is_git):
             out.add(rel)
-    return sorted(out)
+    return sorted(out), is_git
 
 
-def _wanted(rel: str) -> bool:
-    parts = rel.split("/")
-    return Path(rel).suffix.lower() in LANGS and not any(p in SKIP_DIRS for p in parts[:-1])
+def _wanted(rel: str, tracked: bool = False) -> bool:
+    """Files git lists are the project's own (a tracked `src/bin/` or `build/` is source), so only the tunnel,
+    dependency and vendored directories are skipped for them; a plain directory walk skips SKIP_DIRS too."""
+    skip = TRACKED_SKIP_DIRS if tracked else SKIP_DIRS
+    return Path(rel).suffix.lower() in LANGS and not any(p in skip for p in rel.split("/")[:-1])
+
+
+def _stat_files(path: Path, rels: list[str]) -> dict[str, tuple[int, int]]:
+    """rel -> (mtime_ns, size) for regular files, one directory listing per directory: on Windows os.scandir
+    returns the stat data with the listing, which is several times faster than one stat() per file."""
+    by_dir: dict[str, set[str]] = defaultdict(set)
+    for rel in rels:
+        d, _, f = rel.rpartition("/")
+        by_dir[d].add(f)
+    out: dict[str, tuple[int, int]] = {}
+    for d, names in by_dir.items():
+        try:
+            with os.scandir(os.path.join(str(path), d) if d else str(path)) as it:
+                for e in it:
+                    if e.name not in names:
+                        continue
+                    try:
+                        st = e.stat()  # follows symlinks, like reading the file would
+                    except OSError:
+                        continue
+                    if stat.S_ISREG(st.st_mode):
+                        out[f"{d}/{e.name}" if d else e.name] = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            continue  # directory vanished
+    return out
 
 
 def _git_z(path: Path, *args: str) -> list[str] | None:
@@ -591,9 +786,9 @@ def _git_z(path: Path, *args: str) -> list[str] | None:
     return [x for x in r.stdout.decode("utf-8", "replace").split("\0") if x] if r.returncode == 0 else None
 
 
-def _git_blobs(path: Path) -> tuple[dict[str, str], set[str]] | None:
-    """Tracked files whose working copy matches the index: path -> blob id, read from git without opening the files.
-    Returns (clean, dirty) where dirty are tracked paths that must be read from disk; None if not a git checkout."""
+def _git_blobs(path: Path) -> dict[str, str] | None:
+    """Tracked files whose working copy matches the index: path -> blob id, read from git without opening the
+    files. None if this is not a git checkout."""
     staged = _git_z(path, "ls-files", "-s", "-z")
     dirty = _git_z(path, "diff-files", "--name-only", "--relative", "-z")
     if staged is None or dirty is None:
@@ -602,12 +797,26 @@ def _git_blobs(path: Path) -> tuple[dict[str, str], set[str]] | None:
     for entry in staged:
         meta, _, rel = entry.partition("\t")
         mode, blob, stage = meta.split(" ")
-        if mode in ("100644", "100755") and stage == "0" and _wanted(rel):
+        if mode in ("100644", "100755") and stage == "0" and _wanted(rel, tracked=True):
             clean[rel] = blob
-    dirty_set = {d for d in dirty if d in clean}
-    for d in dirty_set:
-        clean.pop(d)
-    return clean, dirty_set
+    for d in dirty:
+        clean.pop(d, None)
+    return clean
+
+
+def _git_hash(path: Path, rels: list[str]) -> dict[str, str] | None:
+    """Blob ids as git computes them for these working files, i.e. after git's clean filters (core.autocrlf,
+    .gitattributes eol). Hashing the raw bytes instead would give a CRLF checkout of an LF blob a different id, so
+    a file that was only touched would look changed against base forever."""
+    rels = [r for r in rels if "\n" not in r]
+    if not rels:
+        return {}
+    r = subprocess.run(["git", "-C", str(path), "hash-object", "--stdin-paths"], input=("\n".join(rels) + "\n").encode("utf-8"),
+                       capture_output=True, check=False, **NO_WINDOW)
+    ids = r.stdout.decode("ascii", "replace").split()
+    if r.returncode != 0 or len(ids) != len(rels):
+        return None
+    return dict(zip(rels, ids))
 
 
 def _cat_blobs(path: Path, blobs: list[str]) -> dict[str, bytes]:
@@ -618,7 +827,9 @@ def _cat_blobs(path: Path, blobs: list[str]) -> dict[str, bytes]:
                        capture_output=True, check=False, **NO_WINDOW)
     out, data, i = {}, r.stdout, 0
     while i < len(data):
-        nl = data.index(b"\n", i)
+        nl = data.find(b"\n", i)
+        if nl < 0:
+            break
         head = data[i:nl].decode("utf-8", "replace").split(" ")
         i = nl + 1
         if len(head) < 3 or head[1] == "missing":
@@ -629,59 +840,70 @@ def _cat_blobs(path: Path, blobs: list[str]) -> dict[str, bytes]:
     return out
 
 
-def _index_view(conn: sqlite3.Connection, view: str, path: Path) -> tuple[int, int]:
+def _index_view(conn: sqlite3.Connection, view: str, path: Path) -> tuple[int, int, set[str]]:
+    """Bring one view up to date with its checkout. Returns (files, newly parsed blobs, blobs it stopped using).
+    Unchanged files cost one stat (mtime_ns + size); only files that moved are read and hashed, and only rows
+    that differ are written, so a refresh with nothing to do writes nothing."""
     old = {p: (b, m, s) for p, b, m, s in conn.execute("SELECT path, blob, mtime_ns, size FROM view_files WHERE view=?", (view,))}
-    rows, parsed = [], 0
-    files = _list_files(path)
-    pre_stat: dict[str, os.stat_result] = {}
-    if not old:  # stat before asking git: a file edited after this point shows up dirty or with a newer mtime
-        for rel in files:
-            try:
-                pre_stat[rel] = (path / rel).stat()
-            except OSError:
-                pass
-    git = _git_blobs(path) if not old else None  # first index of a checkout: let git tell us the blob ids
-    if git is not None:  # unmodified tracked files take their blob id from git's index, no file is opened
-        clean, _ = git
+    rels, is_git = _list_files(path)
+    stats = _stat_files(path, rels)  # before asking git or reading: an edit after this point shows up next time
+    racy_ns = time.time_ns() - RACY_NS
+    parsed = 0
+    new: dict[str, tuple[str, int, int]] = {}
+
+    def keep(rel: str, blob: str) -> None:
+        m, s = stats[rel]
+        new[rel] = (blob, m if m < racy_ns else -1, s)  # -1: mtime too fresh to trust, re-hash next time
+
+    if is_git and not old:  # first index of a checkout: unmodified tracked files take their blob id from git's index
+        clean = {r: b for r, b in (_git_blobs(path) or {}).items() if r in stats and stats[r][1] <= MAX_FILE_BYTES}
         lang_of = {b: LANGS[Path(r).suffix.lower()] for r, b in clean.items()}
         need = [b for b in lang_of if not conn.execute("SELECT 1 FROM blobs WHERE blob=?", (b,)).fetchone()]
         for i in range(0, len(need), 500):
             for blob, data in _cat_blobs(path, need[i:i + 500]).items():
-                if len(data) <= MAX_FILE_BYTES:
-                    parsed += _ensure_blob(conn, blob, lang_of[blob], data)
-        have = {b for (b,) in conn.execute("SELECT blob FROM blobs")} if clean else set()
-        taken = set()
+                parsed += _ensure_blob(conn, blob, lang_of[blob], data)
         for rel, blob in clean.items():
-            st = pre_stat.get(rel)
-            if st is None:
-                continue
-            if blob in have:  # remember mtime/size so later refreshes stay on the cheap stat path
-                rows.append((view, rel, blob, st.st_mtime_ns, st.st_size))
-                taken.add(rel)
-        files = [f for f in files if f not in taken]
-    for rel in files:
-        fp = path / rel
-        try:
-            st = fp.stat()
-        except OSError:
-            continue  # tracked but deleted in this checkout
-        if st.st_size > MAX_FILE_BYTES:
+            if conn.execute("SELECT 1 FROM blobs WHERE blob=?", (blob,)).fetchone():
+                keep(rel, blob)
+    todo: dict[str, bytes] = {}
+    for rel, (m, s) in stats.items():
+        if rel in new or s > MAX_FILE_BYTES:
             continue
         prev = old.get(rel)
-        if prev and prev[1] == st.st_mtime_ns and prev[2] == st.st_size:
-            blob = prev[0]
-        else:
-            try:
-                data = fp.read_bytes()
-            except OSError:
-                continue
-            blob = blob_id(data)
-            parsed += _ensure_blob(conn, blob, LANGS[fp.suffix.lower()], data)
-        rows.append((view, rel, blob, st.st_mtime_ns, st.st_size))
-    conn.execute("DELETE FROM view_files WHERE view=?", (view,))
-    conn.executemany("INSERT INTO view_files VALUES(?, ?, ?, ?, ?)", rows)
-    conn.execute("INSERT OR REPLACE INTO views(view, path, indexed_at) VALUES(?, ?, ?)", (view, str(path), now_iso()))
-    return len(rows), parsed
+        if prev and prev[1] == m and prev[2] == s:
+            new[rel] = prev
+            continue
+        try:
+            todo[rel] = (path / rel).read_bytes()
+        except OSError:
+            continue
+    ids = _git_hash(path, list(todo)) if is_git and todo else None
+    for rel, data in todo.items():
+        blob = (ids or {}).get(rel) or blob_id(data)
+        parsed += _ensure_blob(conn, blob, LANGS[Path(rel).suffix.lower()], data)
+        keep(rel, blob)
+
+    gone = [r for r in old if r not in new]
+    changed = [(view, r, *v) for r, v in new.items() if old.get(r) != v]
+    if gone:
+        conn.executemany("DELETE FROM view_files WHERE view=? AND path=?", [(view, r) for r in gone])
+    if changed:
+        conn.executemany("INSERT OR REPLACE INTO view_files VALUES(?, ?, ?, ?, ?)", changed)
+    if gone or changed or not old:
+        conn.execute("INSERT OR REPLACE INTO views(view, path, indexed_at) VALUES(?, ?, ?)", (view, str(path), now_iso()))
+    dropped = {old[r][0] for r in gone} | {old[r][0] for _, r, b, *_ in changed if r in old and old[r][0] != b}
+    return len(new), parsed, dropped
+
+
+def _gc(conn: sqlite3.Connection, blobs: set[str] | None) -> None:
+    """Forget parse results no view uses any more: only the given candidates, or everything when None."""
+    if blobs is None:
+        for t in ("symbols", "refs", "blobs"):
+            conn.execute(f"DELETE FROM {t} WHERE blob NOT IN (SELECT blob FROM view_files)")
+        return
+    unused = [(b,) for b in blobs if not conn.execute("SELECT 1 FROM view_files WHERE blob=? LIMIT 1", (b,)).fetchone()]
+    for t in ("symbols", "refs", "blobs"):
+        conn.executemany(f"DELETE FROM {t} WHERE blob=?", unused)
 
 
 def all_views(root: Path, core) -> dict[str, Path]:
@@ -694,6 +916,8 @@ def all_views(root: Path, core) -> dict[str, Path]:
 
 
 def refresh(root: Path, core, conn: sqlite3.Connection, views: dict[str, Path], *, force: bool = False) -> dict[str, tuple[int, int]]:
+    """Re-index every view whose files moved. Throttled to once per REFRESH_THROTTLE_SEC across all agents
+    unless force; one writer at a time (graph.lock), readers keep reading the previous state meanwhile (WAL)."""
     last = _meta(conn, "refreshed_at")
     known = {v for (v,) in conn.execute("SELECT view FROM views")}
     if not force and last and time.time() - float(last) < REFRESH_THROTTLE_SEC and known == set(views):
@@ -702,18 +926,22 @@ def refresh(root: Path, core, conn: sqlite3.Connection, views: dict[str, Path], 
     with _writer(root, core):
         conn.execute("BEGIN IMMEDIATE")
         try:
+            full_gc = force
             if _meta(conn, "extractor") != EXTRACTOR_VERSION:  # parser changed: reparse everything
                 for t in ("blobs", "symbols", "refs", "view_files", "views"):
                     conn.execute(f"DELETE FROM {t}")
                 _set_meta(conn, "extractor", EXTRACTOR_VERSION)
-            for gone in known - set(views):
+            known = {v for (v,) in conn.execute("SELECT view FROM views")}
+            dropped: set[str] = set()
+            for gone in known - set(views):  # agent left or its worktree was removed
+                dropped |= {b for (b,) in conn.execute("SELECT blob FROM view_files WHERE view=?", (gone,))}
                 conn.execute("DELETE FROM view_files WHERE view=?", (gone,))
                 conn.execute("DELETE FROM views WHERE view=?", (gone,))
             for name, path in views.items():
-                out[name] = _index_view(conn, name, path)
-            conn.execute("DELETE FROM symbols WHERE blob NOT IN (SELECT blob FROM view_files)")
-            conn.execute("DELETE FROM refs WHERE blob NOT IN (SELECT blob FROM view_files)")
-            conn.execute("DELETE FROM blobs WHERE blob NOT IN (SELECT blob FROM view_files)")
+                n, parsed, d = _index_view(conn, name, path)
+                out[name] = (n, parsed)
+                dropped |= d
+            _gc(conn, None if full_gc else dropped)
             _set_meta(conn, "refreshed_at", str(time.time()))
             conn.execute("COMMIT")
         except BaseException:
@@ -748,7 +976,7 @@ def resolve(conn: sqlite3.Connection, view: str, spec: str) -> list[dict]:
         rows = _sym_rows(conn, f"vf.view=? AND {where} ORDER BY vf.path, s.line", (view, spec))
         if rows:
             return rows
-    return _sym_rows(conn, "vf.view=? AND s.qual LIKE ? ORDER BY vf.path, s.line", (view, f"%.{spec}"))
+    return _sym_rows(conn, "vf.view=? AND s.qual LIKE ? ESCAPE '\\' ORDER BY vf.path, s.line", (view, "%." + _like(spec)[1:-1]))
 
 
 def _def_count(conn: sqlite3.Connection, view: str, name: str) -> int:
@@ -811,26 +1039,46 @@ def diff_blobs(conn: sqlite3.Connection, path: str, old: str | None, new: str | 
     return out
 
 
+def pair_moves(changes: list[dict]) -> list[dict]:
+    """A symbol removed from one file and added, unchanged, to another (a renamed file, or code moved between
+    modules) is one 'moved' change, not a delete plus an add: callers keep working, only importers must follow."""
+    added: dict[tuple, list[dict]] = defaultdict(list)
+    for c in changes:
+        if c["change"] == "added":
+            added[(c["qual"], c["kind"], c["sig"], c["body_hash"])].append(c)
+    out, used = [], set()
+    for c in changes:
+        if c["change"] != "removed":
+            continue
+        cands = [x for x in added.get((c["qual"], c["kind"], c["sig"], c["body_hash"]), []) if id(x) not in used and x["path"] != c["path"]]
+        if cands:
+            used.add(id(cands[0]))
+            out.append({**cands[0], "change": "moved", "sig_changed": False, "from_path": c["path"]})
+            used.add(id(c))
+    return [c for c in changes if id(c) not in used] + out
+
+
 def view_changes(conn: sqlite3.Connection, view: str) -> list[dict]:
     base, mine = _view_map(conn, "base"), _view_map(conn, view)
     out = []
     for path in sorted(set(base) | set(mine)):
         if base.get(path) != mine.get(path):
             out.extend(diff_blobs(conn, path, base.get(path), mine.get(path)))
-    return out
+    return sorted(pair_moves(out), key=lambda c: (c["path"], c["line"]))
 
 
 def changed_paths(conn: sqlite3.Connection, views: dict[str, Path]) -> dict[str, list[str]]:
-    """path -> agents whose worktree has a different version of it than base."""
+    """path -> agents whose worktree has a different version of it than base (or deleted it)."""
     base = _view_map(conn, "base")
     out: dict[str, list[str]] = defaultdict(list)
     for v in views:
         if v == "base":
             continue
-        for path, blob in _view_map(conn, v).items():
+        mine = _view_map(conn, v)
+        for path, blob in mine.items():
             if base.get(path) != blob:
                 out[path].append(v)
-        for path in set(base) - set(_view_map(conn, v)):
+        for path in set(base) - set(mine):
             out[path].append(v)
     return out
 
@@ -856,46 +1104,65 @@ def impact(conn: sqlite3.Connection, view: str, targets: list[dict], depth: int,
     return out
 
 
+def _what(c: dict) -> str:
+    if c["change"] in ("removed", "moved", "added"):
+        return _t(f"graph.what.{c['change']}")
+    return _t("graph.what.sig" if c["sig_changed"] else "graph.what.body")
+
+
 def conflicts(conn: sqlite3.Connection, root: Path, core, views: dict[str, Path]) -> list[dict]:
+    """Pairs of agents whose work collides: both changed the same symbol, or one changed (or removed, or moved)
+    a symbol that code the other is editing or has locked depends on. 'sev' is high / medium / low."""
     agents = [v for v in views if v != "base"]
     changes = {v: view_changes(conn, v) for v in agents}
-    touched = {v: {p for p, who in changed_paths(conn, {v: views[v]}).items()} for v in agents}
+    touched = {v: set(changed_paths(conn, {v: views[v]})) for v in agents}
     locks = core._read_json(root / "locks.json", {}) or {}
-    lock_only: dict[str, set[str]] = defaultdict(set)
+    lock_only: dict[str, set[str]] = defaultdict(set)  # locks held by agents that work in the main checkout
     for path, info in locks.items():
-        if info.get("owner") not in agents:
-            lock_only[info.get("owner")].add(path)
+        owner = (info or {}).get("owner")
+        if owner and owner not in agents:
+            lock_only[owner].add(path)
+
+    def users(view: str, c: dict, paths: set[str]) -> list[dict]:
+        out = []
+        for u in callers(conn, view, c, paths):
+            if u["path"] in (c["path"], c.get("from_path")):
+                continue
+            if c["change"] == "moved" and u["kind"] != "imports":
+                continue  # calls by name still resolve; only imports of the old location break
+            if u["kind"] == "imports" and c["change"] not in ("removed", "moved"):
+                continue  # an import only breaks if the name is gone
+            out.append(u)
+        return out
+
     out = []
     for a in agents:
-        keys_a = {(c["path"], c["qual"]): c for c in changes[a]}
+        keys_a = {(c["path"], c["qual"]) for c in changes[a]}
         for b in agents:
             if b == a:
                 continue
             if a < b:
                 for c in changes[b]:
                     if (c["path"], c["qual"]) in keys_a:
-                        out.append({"sev": "높음", "a": a, "b": b, "path": c["path"], "qual": c["qual"],
-                                    "why": f"{a}와 {b}가 같은 심볼 {c['path']}:{c['qual']}을(를) 둘 다 고침"})
+                        out.append({"sev": "high", "a": a, "b": b, "path": c["path"], "qual": c["qual"],
+                                    "why": _t("graph.conflict.same", a=a, b=b, path=c["path"], qual=c["qual"])})
             for c in changes[a]:
                 if c["change"] == "added":
                     continue
-                uses = [u for u in callers(conn, b, c, touched[b]) if u["path"] != c["path"]
-                        and (u["kind"] != "imports" or c["change"] == "removed")]  # an import only breaks if the name is gone
-                for u in uses:
-                    sev = "높음" if c["sig_changed"] else "낮음"
-                    what = "삭제" if c["change"] == "removed" else ("시그니처 변경" if c["sig_changed"] else "본문 변경")
+                for u in users(b, c, touched[b]):
+                    sev = "high" if c["sig_changed"] or c["change"] == "moved" else "low"
                     out.append({"sev": sev, "a": a, "b": b, "path": c["path"], "qual": c["qual"],
-                                "why": f"{a}가 {c['path']}:{c['qual']}을(를) {what}했는데, {b}가 고친 {u['path']}:{u['line']} ({u['src']})에서 쓰고 있음"})
+                                "why": _t("graph.conflict.uses", a=a, b=b, what=_what(c), path=c["path"], qual=c["qual"],
+                                          upath=u["path"], line=u["line"], src=u["src"])})
         for owner, paths in lock_only.items():
             for c in changes[a]:
                 if c["change"] == "added" or owner == a:
                     continue
-                for u in callers(conn, "base", c, paths):
-                    if u["path"] == c["path"] or (u["kind"] == "imports" and c["change"] != "removed"):
-                        continue
-                    sev = "중간" if c["sig_changed"] else "낮음"
+                for u in users("base", c, paths):
+                    sev = "medium" if c["sig_changed"] or c["change"] == "moved" else "low"
                     out.append({"sev": sev, "a": a, "b": owner, "path": c["path"], "qual": c["qual"],
-                                "why": f"{a}가 {c['path']}:{c['qual']}을(를) 바꿨는데, {owner}가 잠근 {u['path']}:{u['line']}에서 쓰고 있음"})
+                                "why": _t("graph.conflict.locked", a=a, b=owner, what=_what(c), path=c["path"], qual=c["qual"],
+                                          upath=u["path"], line=u["line"])})
     uniq = {(o["sev"], o["why"]): o for o in out}
     return sorted(uniq.values(), key=lambda o: (SEVERITY_ORDER[o["sev"]], o["path"], o["qual"]))
 
@@ -908,13 +1175,14 @@ def view_for(me: str | None, views: dict[str, Path]) -> str:
 
 def lock_warnings(root: Path, core, me: str, keys: list[str]) -> list[str]:
     """Called after `wrn lock add`: who else is working on code these files call or are called by."""
+    _use_lang(root, core)
     conn = open_db(root)
     try:
         views = all_views(root, core)
         refresh(root, core, conn, views)
         view = view_for(me, views)
         locks = core._read_json(root / "locks.json", {}) or {}
-        other_lock = {p: v["owner"] for p, v in locks.items() if v.get("owner") != me}
+        other_lock = {p: v["owner"] for p, v in locks.items() if (v or {}).get("owner") not in (None, me)}
         other_delta = {p: [a for a in who if a != me] for p, who in changed_paths(conn, views).items()}
         files = _view_map(conn, view)
         lines: list[str] = []
@@ -922,11 +1190,11 @@ def lock_warnings(root: Path, core, me: str, keys: list[str]) -> list[str]:
 
         def flag(related: str, text: str) -> None:
             if related in other_lock:
-                msg = f"{text} — {related}은(는) {other_lock[related]}가 잠금 중"
+                msg = _t("graph.lock.locked_by", text=text, path=related, owner=other_lock[related])
                 lines.append(msg)
                 notify[other_lock[related]].append(msg)
             for agent in other_delta.get(related, []):
-                msg = f"{text} — {related}은(는) {agent}의 worktree에서 수정 중"
+                msg = _t("graph.lock.edited_by", text=text, path=related, agent=agent)
                 lines.append(msg)
                 notify[agent].append(msg)
 
@@ -937,14 +1205,14 @@ def lock_warnings(root: Path, core, me: str, keys: list[str]) -> list[str]:
             for s in syms:
                 for c in callers(conn, view, s):
                     if c["path"] != key:
-                        flag(c["path"], f"{key}:{s['qual']}을(를) {c['path']}:{c['line']} ({c['src']})가 호출")
+                        flag(c["path"], _t("graph.lock.called_by", file=key, qual=s["qual"], path=c["path"], line=c["line"], src=c["src"]))
                 for c in callees(conn, view, s):
                     if len(c["defs"]) == 1 and c["defs"][0]["path"] != key:
                         d = c["defs"][0]
-                        flag(d["path"], f"{key}:{s['qual']}이(가) {d['path']}:{d['qual']}을(를) 호출")
+                        flag(d["path"], _t("graph.lock.calls", file=key, qual=s["qual"], path=d["path"], target=d["qual"]))
         lines = list(dict.fromkeys(lines))
         for owner, msgs in notify.items():
-            body = (f"[wrn graph] {me}가 {', '.join(keys)}을(를) 잠갔습니다. 당신 작업과 코드로 연결돼 있어요:\n"
+            body = (_t("graph.lock.notify", me=me, keys=", ".join(keys)) + "\n"
                     + "\n".join(f"- {m}" for m in list(dict.fromkeys(msgs))[:10]))
             core._notify(root, me, [owner], body, "message", "graph")
         return lines
@@ -952,59 +1220,70 @@ def lock_warnings(root: Path, core, me: str, keys: list[str]) -> list[str]:
         conn.close()
 
 
+def _commit_blobs(repo: Path, commit: str) -> list[tuple[str, str | None, str | None]] | None:
+    """(path, blob before, blob after) for the source files a commit changed, from one `git diff-tree --raw`."""
+    if not commit or commit.startswith("-"):  # never let a commit argument become a git option
+        return None
+    r = subprocess.run(["git", "-C", str(repo), "diff-tree", "--no-commit-id", "-r", "--root", "--raw", "-z", commit, "--"],
+                       capture_output=True, check=False, **NO_WINDOW)
+    if r.returncode != 0:
+        return None
+    parts = r.stdout.decode("utf-8", "replace").split("\0")
+    out, i = [], 0
+    while i + 1 < len(parts):
+        head, path = parts[i], parts[i + 1]
+        i += 2
+        f = head.lstrip(":").split(" ")
+        if len(f) < 5 or Path(path).suffix.lower() not in LANGS:
+            continue
+        old, new = (None if set(x) == {"0"} else x for x in (f[2], f[3]))
+        out.append((path, old, new))
+    return out
+
+
 def review_impact(root: Path, core, me: str, commit: str) -> str:
     """Markdown section for `wrn review request --commit`: changed symbols and who uses them."""
+    _use_lang(root, core)
     views = all_views(root, core)
     repo = views.get(me, root.parent.resolve())
-
-    def git(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=False, **NO_WINDOW)
-
-    r = git("diff-tree", "--no-commit-id", "-r", "--root", "--name-only", "-z", commit)
-    if r.returncode != 0:
-        return ""
-    paths = [p for p in r.stdout.decode("utf-8", "replace").split("\0") if p and Path(p).suffix.lower() in LANGS]
-    if not paths:
+    triples = _commit_blobs(repo, commit)
+    if not triples:
         return ""
     conn = open_db(root)
     try:
         refresh(root, core, conn, views)
-        pairs = []
         with _writer(root, core):
             conn.execute("BEGIN IMMEDIATE")
             try:
-                for p in paths:
-                    ids = []
-                    for rev in (f"{commit}^:{p}", f"{commit}:{p}"):
-                        q = git("rev-parse", "--verify", "--quiet", rev)
-                        blob = q.stdout.decode().strip() if q.returncode == 0 else None
-                        if blob:
-                            data = git("cat-file", "blob", blob).stdout
-                            _ensure_blob(conn, blob, LANGS[Path(p).suffix.lower()], data)
-                        ids.append(blob)
-                    pairs.append((p, *ids))
+                want = {b: LANGS[Path(p).suffix.lower()] for p, *bs in triples for b in bs if b}
+                missing = [b for b in want if not conn.execute("SELECT 1 FROM blobs WHERE blob=?", (b,)).fetchone()]
+                for blob, data in _cat_blobs(repo, missing).items():
+                    if len(data) <= MAX_FILE_BYTES:
+                        _ensure_blob(conn, blob, want[blob], data)
                 conn.execute("COMMIT")
             except BaseException:
                 conn.execute("ROLLBACK")
                 raise
-        changes = [c for p, old, new in pairs for c in diff_blobs(conn, p, old, new)]
+        changes = pair_moves([c for p, old, new in triples for c in diff_blobs(conn, p, old, new)])
         if not changes:
             return ""
-        out = ["", "## 영향 범위 (wrn graph)"]
-        label = {"added": "추가", "removed": "삭제"}
+        out = ["", _t("graph.review.head")]
         for c in changes[:15]:
-            what = label.get(c["change"]) or ("시그니처 변경" if c["sig_changed"] else "본문 변경")
+            what = _t(f"graph.change.{c['change']}") if c["change"] in ("added", "removed", "moved") else \
+                _t("graph.change.sig" if c["sig_changed"] else "graph.change.body")
             if c["change"] == "added":
                 out.append(f"- {c['path']}:{c['qual']} [{what}]")
                 continue
-            users = [u for u in callers(conn, "base", c) if u["path"] != c["path"]]
+            users = [u for u in callers(conn, "base", c) if u["path"] not in (c["path"], c.get("from_path"))]
             files = sorted({u["path"] for u in users})
             amb = _def_count(conn, "base", c["name"])
-            note = f" (이름이 같은 정의 {amb}개: 일부는 다른 심볼일 수 있음)" if amb > 1 else ""
-            shown = ", ".join(files[:5]) + (f" 외 {len(files) - 5}개" if len(files) > 5 else "")
-            out.append(f"- {c['path']}:{c['qual']} [{what}] → 다른 파일 {len(files)}곳에서 사용{': ' + shown if files else ''}{note}")
+            note = _t("graph.review.ambiguous", n=amb) if amb > 1 else ""
+            shown = ", ".join(files[:5]) + (_t("graph.more", n=len(files) - 5) if len(files) > 5 else "")
+            src = f" ({c['from_path']} →)" if c.get("from_path") else ""
+            out.append(f"- {c['path']}:{c['qual']}{src} [{what}] → " + _t("graph.review.used", n=len(files))
+                       + (f": {shown}" if files else "") + note)
         if len(changes) > 15:
-            out.append(f"- … 외 {len(changes) - 15}개 심볼")
+            out.append(_t("graph.review.more_symbols", n=len(changes) - 15))
         return "\n".join(out)
     finally:
         conn.close()
@@ -1016,7 +1295,42 @@ def _fmt_sym(s: dict) -> str:
     return f"{s['kind']:9s} {s['path']}:{s['line']}  {s['qual']}"
 
 
+def _like(pattern: str) -> str:
+    """`wrn graph search` pattern -> LIKE pattern: * is the only wildcard; % and _ (common in names) are literal."""
+    esc = pattern.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_").replace("*", "%")
+    return esc if "*" in pattern else f"%{esc}%"
+
+
+def normalize_spec(spec: str, roots: list[Path], cwd: Path | None = None) -> str:
+    """Accept file paths the way a shell gives them (relative to the cwd, absolute, ./x, back slashes) and turn
+    them into the repo-relative posix paths the graph stores. `path:qual` keeps its qualifier."""
+    spec = spec.strip().replace("\\", "/")
+    path, qual = spec, ""
+    if ":" in spec:
+        left, right = spec.rsplit(":", 1)
+        if left and "/" not in right:
+            path, qual = left, right
+    if Path(path).suffix.lower() in LANGS:
+        cand = Path(path)
+        if not cand.is_absolute():
+            cand = (cwd or Path.cwd()) / cand
+        try:
+            cand = cand.resolve()
+        except OSError:
+            cand = None
+        for r in roots if cand else ():
+            try:
+                path = cand.relative_to(r.resolve()).as_posix()
+                break
+            except ValueError:
+                continue
+        else:
+            path = path[2:] if path.startswith("./") else path
+    return f"{path}:{qual}" if qual else path
+
+
 def cmd_graph(root: Path, a, core) -> int:
+    _use_lang(root, core)
     act = a.action
     me = getattr(a, "me", None)
     if me:
@@ -1026,93 +1340,112 @@ def cmd_graph(root: Path, a, core) -> int:
     try:
         views = all_views(root, core)
         if act == "index":
+            t0 = time.time()
             stats = refresh(root, core, conn, views, force=True)
             for v, (n, parsed) in stats.items():
-                print(f"[wrn graph] {v}: {n} files ({parsed} newly parsed)  {views[v]}")
+                print(_t("graph.indexed", view=v, files=n, parsed=parsed, path=views[v]))
+            errs = conn.execute("SELECT COUNT(*) FROM blobs WHERE error IS NOT NULL").fetchone()[0]
+            print(_t("graph.indexed_total", sec=f"{time.time() - t0:.1f}") + (_t("graph.indexed_errors", n=errs) if errs else ""))
             return 0
         refresh(root, core, conn, views)
         view = getattr(a, "view", None) or view_for(me, views)
         if view not in views:
-            raise core.AstError(f"no view {view!r} (views: {', '.join(views)})")
+            raise core.AstError(_t("graph.err.no_view", view=view, views=", ".join(views)))
 
         if act == "stats":
             for v, path in views.items():
                 n = conn.execute("SELECT COUNT(*) FROM view_files WHERE view=?", (v,)).fetchone()[0]
                 print(f"view {v:12s} {n:6d} files  {path}")
+            langs = conn.execute("SELECT b.lang, COUNT(*) FROM view_files vf JOIN blobs b ON b.blob=vf.blob "
+                                 "WHERE vf.view=? GROUP BY b.lang ORDER BY COUNT(*) DESC", (view,)).fetchall()
+            print(f"languages ({view}): " + (", ".join(f"{lang} {n}" for lang, n in langs) or "-"))
             for t in ("blobs", "symbols", "refs"):
                 print(f"{t:8s} {conn.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0]}")
-            errs = conn.execute("SELECT COUNT(*) FROM blobs WHERE error IS NOT NULL").fetchone()[0]
-            print(f"parse errors: {errs}")
+            bad = conn.execute("SELECT vf.path, b.error FROM view_files vf JOIN blobs b ON b.blob=vf.blob "
+                               "WHERE vf.view=? AND b.error IS NOT NULL ORDER BY vf.path", (view,)).fetchall()
+            print(_t("graph.stats.errors", n=len(bad)))
+            for path, err in bad[:10]:
+                print(f"   {path}: {err}")
+            if len(bad) > 10:
+                print("  " + _t("graph.more", n=len(bad) - 10))
+            size = sum(p.stat().st_size for p in root.glob("graph.db*") if p.is_file() and not p.name.endswith(".corrupt"))
+            print(_t("graph.stats.db", mb=f"{size / 1e6:.1f}"))
             return 0
 
         if act == "search":
-            pat = a.pattern.replace("*", "%")
-            like = pat if "%" in pat else f"%{pat}%"
-            rows = _sym_rows(conn, "vf.view=? AND (s.name LIKE ? OR s.qual LIKE ?) AND s.kind != 'impl' "
-                             "ORDER BY (s.name = ?) DESC, length(s.qual), vf.path LIMIT ?", (view, like, like, a.pattern, a.limit))
+            rows = _sym_rows(conn, "vf.view=? AND (s.name LIKE ? ESCAPE '\\' OR s.qual LIKE ? ESCAPE '\\') AND s.kind != 'impl' "
+                             "ORDER BY (s.name = ?) DESC, length(s.qual), vf.path LIMIT ?",
+                             (view, _like(a.pattern), _like(a.pattern), a.pattern, a.limit))
             for s in rows:
                 print(_fmt_sym(s))
             if not rows:
-                print(f"[wrn graph] '{a.pattern}' 없음 (view {view})")
+                print(_t("graph.search.none", pattern=a.pattern, view=view))
             return 0
 
         if act == "changes":
             target = a.agent or me
             if not target or target not in views or target == "base":
-                raise core.AstError("changes needs an agent with a worktree (--agent <name>); agents working in the main checkout have no separate delta")
+                raise core.AstError(_t("graph.err.changes_needs_agent"))
             rows = view_changes(conn, target)
-            label = {"added": "추가", "removed": "삭제"}
             for c in rows:
-                what = label.get(c["change"]) or ("시그니처 변경" if c["sig_changed"] else "본문 변경")
-                print(f"{what:8s} {c['path']}:{c['line']}  {c['qual']}")
+                what = _t(f"graph.change.{c['change']}") if c["change"] in ("added", "removed", "moved") else \
+                    _t("graph.change.sig" if c["sig_changed"] else "graph.change.body")
+                src = f"  (← {c['from_path']})" if c.get("from_path") else ""
+                print(f"{what:8s} {c['path']}:{c['line']}  {c['qual']}{src}")
             if not rows:
-                print(f"[wrn graph] {target}: base와 다른 심볼 없음")
+                print(_t("graph.changes.none", agent=target))
             return 0
 
         if act == "conflicts":
             rows = conflicts(conn, root, core, views)
             for o in rows:
-                print(f"[{o['sev']}] {o['why']}")
+                print(f"[{_t('graph.sev.' + o['sev'])}] {o['why']}")
             if not rows:
                 agents = [v for v in views if v != "base"]
-                print(f"[wrn graph] 충돌 없음 (worktree 있는 에이전트: {', '.join(agents) or '-'})")
+                print(_t("graph.conflicts.none", agents=", ".join(agents) or "-"))
             if a.notify and rows:
                 sender = me or core.USER
                 if sender == core.USER:
                     core._guard_user_action()
                 per: dict[str, list[str]] = defaultdict(list)
                 for o in rows:
-                    per[o["a"]].append(f"[{o['sev']}] {o['why']}")
-                    per[o["b"]].append(f"[{o['sev']}] {o['why']}")
+                    line = f"[{_t('graph.sev.' + o['sev'])}] {o['why']}"
+                    per[o["a"]].append(line)
+                    per[o["b"]].append(line)
                 for agent, msgs in per.items():
                     if agent and agent != sender and (root / "agents" / f"{agent}.json").exists():
-                        core._notify(root, sender, [agent], "[wrn graph 충돌]\n" + "\n".join(msgs[:15]), "message", "graph")
+                        core._notify(root, sender, [agent], _t("graph.conflicts.notify") + "\n" + "\n".join(msgs[:15]), "message", "graph")
             return 0
 
-        targets = resolve(conn, view, a.target)
+        spec = normalize_spec(a.target, list(views.values()))
+        targets = resolve(conn, view, spec)
         if not targets:
-            raise core.AstError(f"'{a.target}' 심볼을 찾지 못했어요 (view {view}). `wrn graph search {a.target}`로 찾아보세요")
+            raise core.AstError(_t("graph.err.not_found", target=a.target, view=view))
 
         if act == "source":
             base_path = views[view]
             for s in targets[:3]:
-                lines = (base_path / s["path"]).read_text(encoding="utf-8", errors="replace").splitlines()
+                try:
+                    lines = (base_path / s["path"]).read_text(encoding="utf-8", errors="replace").splitlines()
+                except OSError as e:
+                    print(f"── {s['path']}: {e}")
+                    continue
                 end = min(s["end"], s["line"] + a.max_lines - 1)
                 print(f"── {s['path']}:{s['line']}-{s['end']}  {s['kind']} {s['qual']}")
                 for i in range(s["line"] - 1, min(end, len(lines))):
                     print(f"{i + 1:5d}  {lines[i]}")
                 if end < s["end"]:
-                    print(f"      … {s['end'] - end} more lines (--max-lines)")
+                    print("      " + _t("graph.source.more_lines", n=s["end"] - end))
             if len(targets) > 3:
-                print(f"[wrn graph] 같은 이름 {len(targets)}개 중 3개만 표시. path:qual로 좁히세요")
+                print(_t("graph.source.more_defs", n=len(targets)))
             return 0
 
         if act == "callers":
             for s in targets:
                 rows = callers(conn, view, s)
                 amb = _def_count(conn, view, s["name"])
-                note = f"  (같은 이름의 정의 {amb}개: 이름 기준으로 찾아서 다른 심볼의 호출이 섞일 수 있음)" if amb > 1 else ""
-                print(f"── {_fmt_sym(s)}  ← {len(rows)}곳{note}")
+                note = _t("graph.callers.ambiguous", n=amb) if amb > 1 else ""
+                print(f"── {_fmt_sym(s)}  ← " + _t("graph.callers.count", n=len(rows)) + note)
                 for c in rows:
                     print(f"   {c['kind']:12s} {c['path']}:{c['line']}  {c['src']}")
             return 0
@@ -1120,13 +1453,13 @@ def cmd_graph(root: Path, a, core) -> int:
         if act == "callees":
             for s in targets:
                 rows = callees(conn, view, s)
-                print(f"── {_fmt_sym(s)}  → {len(rows)}개")
+                print(f"── {_fmt_sym(s)}  → {len(rows)}")
                 for c in rows:
                     if c["defs"]:
                         where = ", ".join(f"{d['path']}:{d['line']}" for d in c["defs"][:3])
-                        more = f" 외 {len(c['defs']) - 3}" if len(c["defs"]) > 3 else ""
+                        more = _t("graph.more", n=len(c["defs"]) - 3) if len(c["defs"]) > 3 else ""
                     else:
-                        where, more = "(저장소 밖)", ""
+                        where, more = _t("graph.callees.outside"), ""
                     print(f"   {c['kind']:12s} L{c['line']:<5d} {c['hint']} → {where}{more}")
             return 0
 
@@ -1134,23 +1467,23 @@ def cmd_graph(root: Path, a, core) -> int:
             rows = impact(conn, view, targets, a.depth)
             locks = core._read_json(root / "locks.json", {}) or {}
             delta = changed_paths(conn, views)
-            print(f"── impact of {', '.join(s['path'] + ':' + s['qual'] for s in targets[:5])}  (view {view}, depth {a.depth})")
+            print(_t("graph.impact.head", targets=", ".join(s["path"] + ":" + s["qual"] for s in targets[:5]), view=view, depth=a.depth))
             by_file: dict[str, list[dict]] = defaultdict(list)
             for r in rows:
                 by_file[r["path"]].append(r)
             for path in sorted(by_file, key=lambda p: (min(r["depth"] for r in by_file[p]), p)):
                 tags = []
                 if path in locks:
-                    tags.append(f"잠금: {locks[path]['owner']}")
+                    tags.append(_t("graph.impact.locked", owner=locks[path].get("owner")))
                 if delta.get(path):
-                    tags.append(f"수정 중: {', '.join(delta[path])}")
+                    tags.append(_t("graph.impact.editing", agents=", ".join(delta[path])))
                 print(f"  {path}" + (f"  [{' · '.join(tags)}]" if tags else ""))
                 for r in sorted(by_file[path], key=lambda r: (r["depth"], r["line"])):
                     print(f"     d{r['depth']} {r['kind']:12s} L{r['line']:<5d} {r['src']}  (→ {r['via']})")
             names = {s["name"] for s in targets}
             amb = [n for n in names if _def_count(conn, view, n) > 1]
-            print(f"files {len(by_file)} · references {len(rows)}"
-                  + (f" · 주의: {', '.join(amb)}은(는) 같은 이름의 정의가 여러 개라 일부는 다른 심볼일 수 있음" if amb else ""))
+            print(_t("graph.impact.foot", files=len(by_file), refs=len(rows))
+                  + (_t("graph.impact.ambiguous", names=", ".join(sorted(amb))) if amb else ""))
             return 0
         raise core.AstError(f"unknown graph action {act}")
     finally:
