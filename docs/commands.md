@@ -8,7 +8,7 @@ Every command accepts `--dir DIR` to point at a tunnel explicitly. Otherwise War
 `--from`, `--for` and `--me` mean the same thing everywhere. When omitted, Warren uses `$WARREN_AGENT`
 (legacy `$AST_AGENT`), or the agent that joined from the current Claude Code / Antigravity session.
 
-Message bodies: `--body TEXT`, `--body -` (read stdin), or `--body-file PATH` where offered.
+Message bodies: `--body TEXT`, `--body -` (read stdin), or `--file PATH` where offered.
 If a required body is not given, it is read from stdin.
 
 Exit codes used across commands: `0` success, `2` error (bad arguments, unknown item, empty body...), `3` conflict
