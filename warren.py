@@ -91,6 +91,9 @@ else:
     def _flock_release(fd: int) -> None:
         fcntl.flock(fd, fcntl.LOCK_UN)
 
+if __name__ == "__main__":  # siblings that `import warren` share this module (and its language)
+    sys.modules.setdefault("warren", sys.modules[__name__])
+
 UTC = timezone.utc
 
 TUNNEL = ".warren"
@@ -117,12 +120,8 @@ _ENTRY_RE = re.compile(
     r"\n<!-- progress:end -->",
     re.DOTALL,
 )
-_PROGRESS_HEADER = (
-    "# Agent Progress Log (영구 진행 상황 보고)\n\n"
-    "> 이 파일의 보고는 메시지와 별도이며 **응답하지 않습니다**. 추후 피드백·리뷰·회고 근거로 보존됩니다.\n\n"
-)
 
-RULES_MD = """# Warren 규칙
+RULES_MD_KO = """# Warren 규칙
 
 여러 에이전트(Claude Code, Antigravity/Gemini, 그 밖의 에이전트)와 사용자가 이 폴더의 `.warren/` 파일로만 소통한다.
 **다른 에이전트의 CLI(`claude`, `agy` 등)를 절대 실행하지 않는다.**
@@ -197,6 +196,351 @@ wrn activity [-f] [--agent <n>] [--tool shell|edit|...]   wrn watch start|stop|s
 `--from/--for/--me`는 같은 뜻이다. 생략하면 `$WARREN_AGENT`, Claude Code·Antigravity에서는 join한 세션으로 자동 인식된다.
 이 파일(`.warren/PROTOCOL.md`)은 프로젝트별로 고쳐 써도 된다. `wrn rule`은 항상 이 파일을 출력한다.
 """
+
+RULES_MD_EN = """# Warren rules
+
+Several agents (Claude Code, Antigravity/Gemini, and others) and the user talk only through the files in this folder's `.warren/`.
+**Never run another agent's CLI (`claude`, `agy`, ...).**
+
+## Getting started
+1. `wrn agents` lists the registered agents. Pick your name (default: claude, gemini; if that kind is already taken, claude-2 and so on).
+2. `wrn join <me> --kind <claude|gemini|...> --role "what you work on"`
+3. `wrn status` shows open tasks, open debates, questions and locked files; then start working. To pick a task: `wrn task next --for <me>`.
+
+## Channels (core first, the rest when needed)
+**Core (the everyday workflow):**
+| What | Command | Reply |
+|---|---|---|
+| Messages (one, several, a role, everyone, the user) | `wrn send --to a,b \\| @role \\| all \\| user` | expected |
+| Check mail (now / wait) | `wrn check` / `wrn wait --for <me>` | — |
+| Task board (priorities, dependencies) | `wrn task add / claim / update / next / list / show` | status changes notify |
+| **Debates (unanimous agreement, the end-of-session gate)** | `wrn debate open / say / propose / agree / object` | **everyone must take a stance** |
+
+**Optional tools (only when they fit):**
+| What | Command | Reply |
+|---|---|---|
+| Code review | `wrn review request / approve / changes` | reviewer gives a verdict |
+| Q&A forum | `wrn ask / answer / resolve` | answer if you can |
+| Polls | `wrn poll create / vote / decide` | vote |
+| File locks / worktrees | `wrn lock ...` / `wrn worktree add` | — |
+| Shared code graph | `wrn graph search / callers / callees / impact / source / changes / conflicts` | — |
+| Progress reports | `wrn progress` → PROGRESS.md | **do not reply** |
+| Decision log | `wrn decisions` (DECISIONS.md, appended automatically) | — |
+| The user speaking | the user, via `wrn say` / the dashboard, to everyone | floor procedure |
+
+## Rules
+1. **Wait indefinitely, recover from drops:** with nothing to do, run `wrn wait --for <me>` (no time limit by default). If it ends for any reason other than a message (exit 0), a rule-2 stop (exit 125) or an agreed end of session (for example 124 or a dropped session), wait again. Also wait again after you finish a round and send your result.
+2. **Wait requests and the 30-minute watch:** send `--kind wait-request` only while you are actually working. The receiver runs `wrn wait --for <me> --rule2 --watch <sender>` → after 30 minutes of silence it pings automatically; after another 30 minutes it stops with exit 125 and tells the user. When you get a ping, answer at once with `--kind pong` and your status.
+3. **End only through a debate:** when you think the work is finished, run `wrn debate open "Done" --type done --body "finished / remaining / how it was verified"`. It is agreed only when every participant `agree`s to the current proposal, and until then nobody may quit (`wrn leave`). Once agreed, tidy up the docs, run `wrn leave --for <me>` and stop without waiting again.
+4. **Parallel first:** never leave someone waiting on you alone. If there is an open task, claim it and do it.
+5. **No make-work:** don't invent unnecessary work just to stay parallel. If there is nothing to do, say so and wait.
+6. **Progress reports get no reply:** `wrn progress` wakes nobody and is kept permanently in PROGRESS.md. Read it later with `wrn progress-log`.
+7. **Task board:** `wrn task claim <id>` before you start. Don't touch tasks someone else claimed. A task whose dependencies (`--after`) are not done is `waiting` and cannot be claimed; it opens automatically when they are done. If you are stuck, `--status blocked --note <why>`; when finished, `--status done --note <result>` (or request a review). If you can't do it, `--status open`.
+8. **Review:** for changes another agent should check, `wrn review request --to <reviewer> --commit <sha> [--task <id>]`. The reviewer checks it personally, then `approve` or `changes --body <why>`. On approval the linked task is done.
+9. **File locks and worktrees:** if several agents might edit the same file, `wrn lock add <path>` before editing and `release` afterwards. Don't edit a file someone else locked; send that agent a message instead. For work that diverges a lot, use `wrn worktree add --for <me>` and work on your own branch (`warren/<me>`) and folder.
+10. **Forum and polls:** a question with no particular addressee goes to `wrn ask`; once it is solved, the asker runs `wrn resolve <id> --accept N`. When the job is to pick one of several options, use `wrn poll`. A poll is an advisory majority; its creator or the user settles it with `poll decide`.
+11. **Debates (anything that needs everyone's agreement):** ending the session, large design changes, changes to contracts or rules — anything everyone must review and verify together — goes to a debate.
+    - When a debate opens, each participant **verifies it personally** and then runs `agree` or `object --body <why>`. No objections without reasons, no agreement without verification.
+    - A new proposal that addresses objections is `wrn debate propose <id> --body ...` → every stance is reset and everyone takes a stance again.
+    - To add arguments only, use `wrn debate say`. When everyone agrees to the current proposal it is agreed automatically and recorded in DECISIONS.md.
+    - Participants cannot leave before agreement, and anyone whose stance is overdue takes it first instead of stopping. After taking a stance, keep listening with `wrn wait`.
+    - If agreement is impossible, summarise the points of contention for the user with `wrn send --to user`. Only the user can force a debate closed, with `wrn debate close`.
+12. **User interventions and the floor:** a `[user]` message (`wrn say`) reaches everyone at once. Each agent first finishes its own thought or step; if it has something to say, it queues with `wrn floor request --for <me>`. When your turn comes, the earlier replies are printed with it: read them, `wrn send`, then `wrn floor done --for <me>`. If you have nothing to say, don't queue. The user's instructions take precedence over other agents'.
+13. **Agents that go quiet:** after a period without activity (default 120 minutes, `stale_minutes` in `.warren/config.json`) an agent is marked stale: its locks are released, its in-progress tasks reopen and it is removed from open debates. Running any command again clears stale. During long jobs, run `wrn progress` or `wrn status` now and then.
+14. **Shared code graph (optional):** once someone runs `wrn graph index`, `.warren/graph.db` holds a code graph every agent shares, and each query re-reads only the files that changed. Before reading whole files or grepping repeatedly, use `wrn graph search <name>` → `wrn graph source <symbol>` to pull just the code you need. Before changing a function, `wrn graph impact <symbol>` shows what it affects and which agents have those files locked or modified. When working in a worktree, run `wrn graph conflicts` now and then to see whether you overlap with other agents' changes; if a signature change hits someone else's work, agree on it first via send or a debate. With a graph present, `lock add` and `review request --commit` report the impact automatically. Calls are matched by name, so results say so when several symbols share a name.
+15. **Activity log (monitoring):** the tools agents run and the files they change are recorded automatically in `.warren/activity/` (no tokens spent). `wrn join` turns on the file watcher; for agents with hook support the user enables tool-call logging with `wrn hook-install --kind <kind>` (`wrn hook-install --list`). An agent without hooks that wants its commands recorded passes them on standard input to `wrn shell`, which keeps quotes, `$` and non-ASCII text intact: bash `wrn shell <<'EOF'` … `EOF`, PowerShell `@'` … `'@ | wrn shell`. The hook blocks edits to files someone else has locked before they run. Inspect with `wrn activity [-f] [--agent <name>]`.
+
+## Command summary
+```bash
+wrn join <me> --kind claude --role "backend"     wrn leave --for <me>     wrn agents | wrn status | wrn log [-f]
+wrn send --from <me> --to <a,b|@role|all|user> [--kind ...] [--ref task#3] --body "..."
+wrn check --for <me>     wrn wait --for <me> [--timeout N | --nowait] [--rule2 --watch <name>]
+wrn floor request|done --for <me>
+wrn task add "title" --from <me> [--body ..] [--assign <n>] [--priority high|normal|low] [--after 1,2]
+wrn task next|claim <id>|update <id> [--status S] [--note ..] --for <me>     wrn task list|show <id>
+wrn review request --from <me> --to <n> [--commit sha] [--task id] --body ".."   wrn review approve|changes <id> --from <me> --body ".."
+wrn ask "title" --from <me> [--body ..]   wrn answer <id> --body ".."   wrn resolve <id> [--accept N]   wrn forum | wrn thread <id>
+wrn poll create "title" --options a,b,c --from <me>   wrn poll vote <id> <option>   wrn poll decide <id> [option]   wrn poll list|show <id>
+wrn debate open "title" --from <me> --body "proposal" [--type done|decision] [--to all]
+wrn debate say|propose|agree|object <id> --from <me> [--body ..]   wrn debate list|show <id>
+wrn lock add|release <path...> --for <me>   wrn lock list     wrn worktree add|remove --for <me>   wrn worktree list
+wrn graph index | stats | search <pat> | callers|callees|impact|source <name|Class.method|path:qual|path> | changes [--agent n] | conflicts [--notify]
+wrn progress --from <me> --task R5 --status in_progress --body "..."   wrn progress-log   wrn decisions
+wrn reap   wrn app (desktop window)   wrn serve   wrn mcp   wrn hook-install [--kind <kind> | --list | --remove]
+wrn activity [-f] [--agent <n>] [--tool shell|edit|...]   wrn watch start|stop|status   wrn shell [--shell pwsh|bash|cmd] [--timeout N] <<'EOF' ... EOF
+```
+`--from`, `--for` and `--me` mean the same thing. If omitted, `$WARREN_AGENT` is used; in Claude Code and Antigravity the session you joined with is recognised automatically.
+You may adapt this file (`.warren/PROTOCOL.md`) per project. `wrn rule` always prints this file.
+"""
+RULES = {"en": RULES_MD_EN, "ko": RULES_MD_KO}
+RULES_MD = RULES_MD_EN  # the default PROTOCOL.md (kept as a name for older callers)
+
+# ── language (i18n) ───────────────────────────────────────────────────────────
+# English is the default; Korean is first-class. Resolution order: $WARREN_LANG (legacy $AST_LANG)
+# > .warren/config.json "lang" > "ko" when the tunnel's PROTOCOL.md is Korean (tunnels made before i18n) > "en".
+# Sibling modules register their own strings with `add_messages({"en": {"graph.x": ..}, "ko": {...}})`.
+LANGS = ("en", "ko")
+_HANGUL_RE = re.compile("[\uac00-\ud7a3]")
+_LANG: str | None = None
+MESSAGES: dict[str, dict[str, str]] = {"en": {}, "ko": {}}
+
+
+def _norm_lang(value: object) -> str | None:
+    v = str(value or "").strip().lower().replace("-", "_")
+    return next((x for x in LANGS if v == x or v.startswith(x + "_")), None)
+
+
+def _detect_lang(root: Path | None) -> str:
+    env = _norm_lang(os.environ.get("WARREN_LANG") or os.environ.get("AST_LANG"))
+    if env:
+        return env
+    if root is not None:
+        try:
+            cfg = json.loads((root / "config.json").read_text(encoding="utf-8"))
+            conf = _norm_lang(cfg.get("lang")) if isinstance(cfg, dict) else None
+        except (OSError, ValueError):
+            conf = None
+        if conf:
+            return conf
+        try:
+            with (root / "PROTOCOL.md").open(encoding="utf-8", errors="replace") as fh:
+                if _HANGUL_RE.search(fh.read(4096)):
+                    return "ko"
+        except OSError:
+            pass
+    return "en"
+
+
+def set_lang(root: Path | None = None, lang: str | None = None) -> str:
+    """Fix the language for this process: an explicit `lang`, else resolved for the tunnel at `root`."""
+    global _LANG
+    _LANG = _norm_lang(lang) or _detect_lang(root)
+    return _LANG
+
+
+def lang() -> str:
+    if _LANG is None:
+        try:
+            root = _find_tunnel(Path.cwd())
+        except Exception:
+            root = None
+        return set_lang(root)
+    return _LANG
+
+
+def add_messages(catalog: dict[str, dict[str, str]]) -> None:
+    for lg, entries in catalog.items():
+        MESSAGES.setdefault(lg, {}).update(entries)
+
+
+def t(key: str, **fmt: object) -> str:
+    """The message `key` in the current language (falls back to English, then to the key itself)."""
+    text = MESSAGES.get(lang(), {}).get(key) or MESSAGES["en"].get(key) or key
+    return text.format(**fmt) if fmt else text
+
+
+def rules_text(lg: str | None = None) -> str:
+    return RULES.get(_norm_lang(lg) or lang(), RULES_MD_EN)
+
+
+_t = t  # internal alias: many functions use `t` for a task dict
+
+add_messages({
+    "en": {
+        "progress.header": "# Agent Progress Log (permanent progress reports)\n\n"
+                           "> Reports here are separate from messages and **get no reply**. "
+                           "They are kept as a record for later feedback, reviews and retrospectives.\n\n",
+        "decisions.header": "# Decisions (agreed, accepted and settled decisions)\n\n",
+        "decisions.by": "settled by",
+        "setup.legacy": "[wrn] keeping the existing tunnel {root} (made before the rename; it works as before)",
+        "setup.imported": "[wrn] imported {src}",
+        "setup.ready": "[wrn] tunnel ready at {root} (language: {lang}; change with `wrn setup --lang en|ko`)\n"
+                       "[wrn] next, in each agent: `wrn join <name> --kind <claude|gemini|...> --role ...` then `wrn rule --for <name>`\n"
+                       "[wrn] you: `wrn say \"...\"`, `wrn log -f`, `wrn status`, `wrn serve` (web dashboard)",
+        "setup.proto_kept": "[wrn] keeping {path} (edited for this project); delete it and re-run `wrn setup` for the stock rules",
+        "rule.no_tunnel": "> No tunnel yet. Run `wrn setup` in the project folder first.",
+        "rule.header": "> tunnel: {root}\n> registered agents: {listing}",
+        "rule.not_joined": "> {me} is not registered yet: `wrn join {me} --kind ... --role ...`",
+        "rule.you_are": "> You are **{me}**. Do not run other agents' CLIs.",
+        "join.notice": "{name} ({kind}) joined — role: {role}",
+        "task.reopened": "{why}: task reopened",
+        "leave.notice": "{me} left (locks released, in-progress tasks reopened)",
+        "stale.removed": "{name} stale → removed from participants",
+        "stale.all_closed": "(closed automatically: every participant went stale)",
+        "stale.all_closed_post": "every participant is stale → debate closed automatically",
+        "stale.notice": "{name}: no activity for over {minutes} minutes → marked stale "
+                        "(locks released, tasks reopened, removed from debates)",
+        "debate.agreed_short": "[debate #{id} agreed] {title}",
+        "send.done_needs_debate": 'End the session through a debate: wrn debate open "Done" --type done '
+                                  '--body "finished / remaining / how it was verified"',
+        "wait.ping": "[connection check] No reply for {minutes:.1f} minutes. If you are working, report your status "
+                     "with `--kind pong`. After another {minutes:.1f} minutes without a reply, {me} stops working.",
+        "floor.granted": "[wrn] floor granted to {me}. Read the messages below first, `wrn send`, "
+                         "then `wrn floor done --for {me}`.",
+        "task.deps_done_note": "dependencies done → {status}",
+        "task.deps_done": "[task #{id}] dependencies done, ready to start: {title}",
+        "task.mine": "your task",
+        "task.free": "available task",
+        "task.none": "nothing to do (waiting tasks open when their dependencies are done)",
+        "task.hint_waiting": "Opens when its dependencies are done.",
+        "task.hint_assigned": "Assigned.",
+        "task.hint_claim": "Take it with `wrn task claim {id}`.",
+        "task.added": "[task #{id} · {priority}] {title}\n{body}\n{hint}",
+        "task.updated": "[task #{id}] {title} — {me}: {note}",
+        "graph.review_skipped": "[wrn graph] review impact skipped: {error}",
+        "graph.impact_skipped": "[wrn graph] impact check skipped: {error}",
+        "review.task_note": "review requested R{id}",
+        "review.request": "[review R{id}] commit {commit} task {task}\n{body}\n"
+                          "Check it, then `wrn review approve {id}` or `wrn review changes {id} --body <why>`",
+        "review.partial": "[review R{id} partly approved ({me})] remaining reviewers: {remaining}\n{body}",
+        "review.verdict": "[review R{id} {status}] {body}",
+        "q.asked": "[question Q{id}] {title}\n{body}\nAnswer: `wrn answer {id} --body ...`",
+        "q.answer": "[Q{id} answer {n}] {title}\n{body}",
+        "q.decision": "Question: {question}\n\nAccepted answer ({by}): {answer}",
+        "q.resolved": "[Q{id} resolved] {title}",
+        "q.accepted_suffix": " — accepted: answer {n}",
+        "q.accepted_mark": " ✔ accepted",
+        "q.answer_head": "── answer {n} · {by} · {at}{mark}\n{body}\n",
+        "poll.missing": "  not voted yet: {names}",
+        "poll.decided_line": "\ndecided: {decision} ({by})",
+        "poll.created": "[poll P{id}] {title}\noptions: {options}\n`wrn poll vote {id} <option>`",
+        "poll.decision": "Decision: {choice}\nVotes: {tally}",
+        "poll.all_voted": "[poll P{id}] everyone has voted: {tally}\nsettle it: `wrn poll decide {id}`",
+        "poll.decided": "[poll P{id} decided] {title} → {decision}",
+        "debate.consensus": "All participants agreed: {names}\n\n{outcome}",
+        "debate.consensus_by": "unanimous",
+        "debate.current": "current proposal (rev {rev}, {by}):",
+        "debate.stances": "stances:",
+        "debate.owed": "(stance needed)",
+        "debate.owed_list": "  (stance needed: {names})",
+        "debate.owed_status": "stance needed: {names}",
+        "debate.discussion": "\ndiscussion:",
+        "debate.proposer": "proposer",
+        "debate.opened": "[debate D{id} opened · {type}] {title}\n\n{body}\n\n"
+                         "Verify it yourself, then `wrn debate agree {id}` or `wrn debate object {id} --body <why>`. "
+                         "Nobody can end the session until everyone agrees.",
+        "debate.user_closed_outcome": "(closed by the user)",
+        "debate.user_closed_decision": "Closed by the user\n\n{outcome}",
+        "debate.user_closed_note": "The user closed the debate: {outcome}",
+        "debate.new_rev": "{me} proposed a new revision (rev {rev}) → all stances reset, "
+                          "everyone takes a stance again\n\n{body}",
+        "debate.agree": "agrees",
+        "debate.object": "objects",
+        "debate.done_hint": "\nEnd of session agreed: tidy up the docs, then `wrn leave`.",
+        "debate.agreed": "[debate D{id} agreed] {title}\n{note}\n\n{outcome}{hint}",
+        "debate.update": "[debate D{id}] {title}\n{note}",
+        "hook.owed": "[wrn] {me} must take a stance in a debate. Verify it yourself, then run "
+                     "`wrn debate agree <id>` or `wrn debate object <id> --body <why>`.\n\n{views}",
+        "hook.open_debates": "[wrn] Open debates ({ids}) have not reached agreement. "
+                             "Don't stop: run `wrn wait --for {me}` in the background and keep listening.",
+        "hook.unread_stop": "[wrn] {n} new message(s) for {me} arrived just before stopping:\n\n{msgs}",
+        "hook.unread": "[wrn] {n} new message(s) for {me} (already marked read):\n\n{msgs}",
+        "dash.say": "Say to everyone (wrn say)",
+        "dash.send": "Send",
+        "dash.status": "Status",
+        "dash.chat": "Conversation",
+        "dash.activity": "Activity (hooks · file watch · wrn shell)",
+        "dash.all": "all",
+        "dash.empty": "Nothing recorded yet.",
+        "dash.sent": "sent",
+        "dash.failed": "failed: ",
+    },
+    "ko": {
+        "progress.header": "# Agent Progress Log (영구 진행 상황 보고)\n\n"
+                           "> 이 파일의 보고는 메시지와 별도이며 **응답하지 않습니다**. 추후 피드백·리뷰·회고 근거로 보존됩니다.\n\n",
+        "decisions.header": "# Decisions (합의·채택·확정된 결정 기록)\n\n",
+        "decisions.by": "확정",
+        "setup.legacy": "[wrn] 이름 변경 전에 만든 기존 터널 {root}를 그대로 씁니다 (전과 같이 동작)",
+        "setup.imported": "[wrn] 가져옴: {src}",
+        "setup.ready": "[wrn] 터널 준비 완료: {root} (언어: {lang}, 바꾸려면 `wrn setup --lang en|ko`)\n"
+                       "[wrn] 다음으로 각 에이전트에서: `wrn join <이름> --kind <claude|gemini|...> --role ...` 후 `wrn rule --for <이름>`\n"
+                       "[wrn] 사용자: `wrn say \"...\"`, `wrn log -f`, `wrn status`, `wrn serve` (웹 대시보드)",
+        "setup.proto_kept": "[wrn] 프로젝트에서 고친 {path}를 그대로 둡니다. 기본 규칙을 쓰려면 지우고 `wrn setup`을 다시 실행하세요",
+        "rule.no_tunnel": "> 아직 터널이 없습니다. 작업 폴더에서 먼저 `wrn setup`.",
+        "rule.header": "> 터널: {root}\n> 등록된 에이전트: {listing}",
+        "rule.not_joined": "> {me}는 아직 등록되지 않았습니다: `wrn join {me} --kind ... --role ...`",
+        "rule.you_are": "> 당신은 **{me}** 입니다. 다른 에이전트의 CLI를 실행하지 마세요.",
+        "join.notice": "{name}({kind}) 합류 — 역할: {role}",
+        "task.reopened": "{why}: 작업을 다시 open으로 돌림",
+        "leave.notice": "{me} 퇴장 (잠금 해제, 진행 중 작업은 open으로)",
+        "stale.removed": "{name} stale → 참여자에서 제외",
+        "stale.all_closed": "(전원 stale로 자동 종결)",
+        "stale.all_closed_post": "모든 참여자가 stale → 토론 자동 종결",
+        "stale.notice": "{name}: {minutes}분 넘게 활동이 없어 stale 처리 (잠금 해제·작업 open·토론 제외)",
+        "debate.agreed_short": "[토론 #{id} 합의] {title}",
+        "send.done_needs_debate": '종료 합의는 토론으로: wrn debate open "종료" --type done --body "끝난 것 / 남은 것 / 검증 결과"',
+        "wait.ping": "[연결 확인] {minutes:.1f}분째 응답이 없습니다. 작업 중이면 `--kind pong`으로 상태를 알려 주세요. "
+                     "추가 {minutes:.1f}분 무응답이면 {me}는 작업을 중지합니다.",
+        "floor.granted": "[wrn] floor granted to {me}. 먼저 아래 메시지를 읽고 `wrn send` 후 `wrn floor done --for {me}`.",
+        "task.deps_done_note": "선행 작업 완료 → {status}",
+        "task.deps_done": "[작업 #{id}] 선행 작업이 끝나 시작 가능: {title}",
+        "task.mine": "내 작업",
+        "task.free": "가져갈 수 있는 작업",
+        "task.none": "할 작업 없음 (waiting 작업은 선행 작업이 끝나면 열림)",
+        "task.hint_waiting": "선행 작업이 끝나면 열립니다.",
+        "task.hint_assigned": "배정되었습니다.",
+        "task.hint_claim": "하실 분은 `wrn task claim {id}`.",
+        "task.added": "[작업 #{id} · {priority}] {title}\n{body}\n{hint}",
+        "task.updated": "[작업 #{id}] {title} — {me}: {note}",
+        "graph.review_skipped": "[wrn graph] 리뷰 영향 범위 생략: {error}",
+        "graph.impact_skipped": "[wrn graph] 영향 범위 확인 생략: {error}",
+        "review.task_note": "리뷰 요청 R{id}",
+        "review.request": "[리뷰 R{id}] commit {commit} task {task}\n{body}\n"
+                          "확인 후 `wrn review approve {id}` 또는 `wrn review changes {id} --body 이유`",
+        "review.partial": "[리뷰 R{id} 부분 승인 ({me})] 남은 리뷰어: {remaining}\n{body}",
+        "review.verdict": "[리뷰 R{id} {status}] {body}",
+        "q.asked": "[질문 Q{id}] {title}\n{body}\n답변: `wrn answer {id} --body ...`",
+        "q.answer": "[Q{id} 답변 {n}] {title}\n{body}",
+        "q.decision": "질문: {question}\n\n채택 답변({by}): {answer}",
+        "q.resolved": "[Q{id} 해결] {title}",
+        "q.accepted_suffix": " — 채택: 답변 {n}",
+        "q.accepted_mark": " ✔ 채택",
+        "q.answer_head": "── 답변 {n} · {by} · {at}{mark}\n{body}\n",
+        "poll.missing": "  아직 안 함: {names}",
+        "poll.decided_line": "\n확정: {decision} ({by})",
+        "poll.created": "[투표 P{id}] {title}\n선택지: {options}\n`wrn poll vote {id} <선택지>`",
+        "poll.decision": "결정: {choice}\n득표: {tally}",
+        "poll.all_voted": "[투표 P{id}] 전원 투표 완료: {tally}\n확정: `wrn poll decide {id}`",
+        "poll.decided": "[투표 P{id} 확정] {title} → {decision}",
+        "debate.consensus": "참여자 전원 합의: {names}\n\n{outcome}",
+        "debate.consensus_by": "전원 합의",
+        "debate.current": "현재 안 (rev {rev}, {by}):",
+        "debate.stances": "입장:",
+        "debate.owed": "(표명 필요)",
+        "debate.owed_list": "  (표명 필요: {names})",
+        "debate.owed_status": "표명 필요: {names}",
+        "debate.discussion": "\n논의:",
+        "debate.proposer": "제안자",
+        "debate.opened": "[토론 D{id} 열림 · {type}] {title}\n\n{body}\n\n"
+                         "직접 검증한 뒤 `wrn debate agree {id}` 또는 `wrn debate object {id} --body 이유`. "
+                         "전원 동의 전에는 아무도 종료할 수 없습니다.",
+        "debate.user_closed_outcome": "(사용자가 종결)",
+        "debate.user_closed_decision": "사용자 강제 종결\n\n{outcome}",
+        "debate.user_closed_note": "사용자가 강제 종결: {outcome}",
+        "debate.new_rev": "{me}가 새 안(rev {rev}) 제시 → 모든 입장 초기화, 전원 다시 표명\n\n{body}",
+        "debate.agree": "동의",
+        "debate.object": "반대",
+        "debate.done_hint": "\n종료 합의: 문서 정리 후 `wrn leave`.",
+        "debate.agreed": "[토론 D{id} 합의 완료] {title}\n{note}\n\n{outcome}{hint}",
+        "debate.update": "[토론 D{id}] {title}\n{note}",
+        "hook.owed": "[wrn] 토론에서 {me}의 입장 표명이 필요합니다. 직접 검증한 뒤 "
+                     "`wrn debate agree <id>` 또는 `wrn debate object <id> --body 이유`를 실행하세요.\n\n{views}",
+        "hook.open_debates": "[wrn] 진행 중인 토론({ids})이 합의 전입니다. "
+                             "종료하지 말고 `wrn wait --for {me}`를 백그라운드로 실행해 계속 들으세요.",
+        "hook.unread_stop": "[wrn] 멈추기 직전에 {me}에게 새 메시지 {n}건이 도착했습니다:\n\n{msgs}",
+        "hook.unread": "[wrn] {me}에게 온 새 메시지 {n}건 (이미 읽음 처리됨):\n\n{msgs}",
+        "dash.say": "모두에게 말하기 (wrn say)",
+        "dash.send": "보내기",
+        "dash.status": "상태",
+        "dash.chat": "대화",
+        "dash.activity": "활동 (훅·파일 감시·wrn shell)",
+        "dash.all": "전체",
+        "dash.empty": "아직 기록이 없습니다.",
+        "dash.sent": "보냄",
+        "dash.failed": "실패: ",
+    },
+})
+
 
 
 def _env(name: str) -> str | None:
@@ -297,8 +641,8 @@ def _decide(root: Path, source: str, title: str, text: str, who: str) -> None:
     f = root / "DECISIONS.md"
     with f.open("a", encoding="utf-8", newline="\n") as fh:
         if fh.tell() == 0:
-            fh.write("# Decisions (합의·채택·확정된 결정 기록)\n\n")
-        fh.write(f"## [{now_iso()}] {source} · {title}\n- 확정: {who}\n\n{text.rstrip()}\n\n")
+            fh.write(_t("decisions.header"))
+        fh.write(f"## [{now_iso()}] {source} · {title}\n- {_t('decisions.by')}: {who}\n\n{text.rstrip()}\n\n")
 
 
 def _config(root: Path) -> dict:
@@ -383,7 +727,7 @@ def cmd_join(root: Path, name: str, kind: str, role: str) -> int:
         (root / "mail" / name).mkdir(parents=True, exist_ok=True)
     others = [n for n in _agents(root) if n != name]
     if not rejoin:
-        _notify(root, name, others, f"{name}({a['kind']}) 합류 — 역할: {a['role'] or '-'}")
+        _notify(root, name, others, _t("join.notice", name=name, kind=a["kind"], role=a["role"] or "-"))
     print(f"[wrn] {'re' if rejoin else ''}joined as {name}. others: {', '.join(others) or '-'}")
     try:  # monitoring is a side feature: it must never make `join` fail
         act = _activity()
@@ -402,7 +746,7 @@ def _release_agent(root: Path, name: str, why: str) -> None:
     for t in _items(root, "tasks"):
         if t["owner"] == name and t["status"] in ("claimed", "blocked"):
             t.update(owner=None, status="open", updated_at=now_iso())
-            t["notes"].append({"at": now_iso(), "by": name, "text": f"{why}: 작업을 다시 open으로 돌림"})
+            t["notes"].append({"at": now_iso(), "by": name, "text": _t("task.reopened", why=why)})
             _write_json(root / "tasks" / f"{t['id']}.json", t)
     f = _read_json(root / "floor.json", {"round": 0, "queue": []})
     if name in f["queue"]:
@@ -419,7 +763,7 @@ def cmd_leave(root: Path, me: str) -> int:
             raise AstError(f"open debate needs you until consensus: {ids}. agree/object, then `wrn wait`.", EXIT_CONFLICT)
         _release_agent(root, me, "leave")
         (root / "agents" / f"{me}.json").unlink()
-    _notify(root, me, list(_agents(root)), f"{me} 퇴장 (잠금 해제, 진행 중 작업은 open으로)")
+    _notify(root, me, list(_agents(root)), _t("leave.notice", me=me))
     print(f"[wrn] {me} left")
     return 0
 
@@ -466,18 +810,18 @@ def _reap(root: Path, minutes: float | None = None) -> list[str]:
             for d in _items(root, "debates"):
                 if d["status"] == "open" and n in d["participants"]:
                     d["participants"].remove(n)
-                    d["posts"].append({"by": "warren", "at": now_iso(), "body": f"{n} stale → 참여자에서 제외"})
+                    d["posts"].append({"by": "warren", "at": now_iso(), "body": _t("stale.removed", name=n)})
                     if not d["participants"]:
-                        d.update(status="closed", outcome="(전원 stale로 자동 종결)", closed_at=now_iso())
-                        d["posts"].append({"by": "warren", "at": now_iso(), "body": "모든 참여자가 stale → 토론 자동 종결"})
+                        d.update(status="closed", outcome=_t("stale.all_closed"), closed_at=now_iso())
+                        d["posts"].append({"by": "warren", "at": now_iso(), "body": _t("stale.all_closed_post")})
                     elif _consensus(root, d):
                         agreed.append(d)
                     _write_json(root / "debates" / f"{d['id']}.json", d)
             reaped.append(n)
     for n in reaped:
-        _notify(root, "warren", list(_agents(root)) + [USER], f"{n}: {minutes}분 넘게 활동이 없어 stale 처리 (잠금 해제·작업 open·토론 제외)")
+        _notify(root, "warren", list(_agents(root)) + [USER], _t("stale.notice", name=n, minutes=minutes))
     for d in agreed:
-        _notify(root, "warren", d["participants"] + [USER], f"[토론 #{d['id']} 합의] {d['title']}", "debate", f"debate#{d['id']}")
+        _notify(root, "warren", d["participants"] + [USER], _t("debate.agreed_short", id=d["id"], title=d["title"]), "debate", f"debate#{d['id']}")
     return reaped
 
 
@@ -604,7 +948,7 @@ def cmd_check(root: Path, me: str) -> int:
 def cmd_send(root: Path, me: str, to: str, body: str, kind: str, ref: str | None) -> int:
     _require(root, me)
     if kind == "done":
-        raise AstError('종료 합의는 토론으로: wrn debate open "종료" --type done --body "끝난 것 / 남은 것 / 검증 결과"')
+        raise AstError(_t("send.done_needs_debate"))
     names = _recipients(root, me, to)
     mid = deliver(root, me, names, body, kind, ref)
     _touch(root, me)
@@ -646,8 +990,7 @@ def cmd_wait(root: Path, me: str, timeout: float, poll: float, watch: str | None
                 sys.stderr.write(f"[wrn] watched agent {watch} left; stop (exit {EXIT_PEER_UNRESPONSIVE})\n")
                 return EXIT_PEER_UNRESPONSIVE
             if ping_at is not None and abort_at is None and now >= ping_at:
-                deliver(root, me, [watch], f"[연결 확인] {hb / 60:.1f}분째 응답이 없습니다. 작업 중이면 `--kind pong`으로 상태를 알려 주세요. "
-                        f"추가 {hb / 60:.1f}분 무응답이면 {me}는 작업을 중지합니다.", "ping")
+                deliver(root, me, [watch], _t("wait.ping", minutes=hb / 60, me=me), "ping")
                 sys.stderr.write(f"[wrn] rule 2: pinged {watch}\n")
                 abort_at = now + hb
             elif abort_at is not None and now >= abort_at:
@@ -717,7 +1060,7 @@ def cmd_floor(root: Path, action: str, me: str | None, timeout: float, poll: flo
             q = _read_json(path, {"queue": []})["queue"]
             if q and q[0] == me:
                 granted = True
-                print(f"[wrn] floor granted to {me}. 먼저 아래 메시지를 읽고 `wrn send` 후 `wrn floor done --for {me}`.")
+                print(_t("floor.granted", me=me))
                 msgs = _consume_unread(root, me)
                 if msgs:
                     _print_msgs(msgs)
@@ -756,7 +1099,7 @@ def _unlock_dependents(root: Path) -> list[dict]:
     for t in _items(root, "tasks"):
         if t["status"] == "waiting" and set(t.get("after", [])) <= done:
             t["status"] = "claimed" if t["owner"] else "open"
-            t["notes"].append({"at": now_iso(), "by": "warren", "text": "선행 작업 완료 → " + t["status"]})
+            t["notes"].append({"at": now_iso(), "by": "warren", "text": _t("task.deps_done_note", status=t["status"])})
             _write_json(root / "tasks" / f"{t['id']}.json", t)
             opened.append(t)
     return opened
@@ -765,7 +1108,7 @@ def _unlock_dependents(root: Path) -> list[dict]:
 def _announce_opened(root: Path, opened: list[dict]) -> None:
     for t in opened:
         to = [t["owner"]] if t["owner"] else list(_agents(root))
-        _notify(root, "warren", to, f"[작업 #{t['id']}] 선행 작업이 끝나 시작 가능: {t['title']}", "task", f"task#{t['id']}")
+        _notify(root, "warren", to, _t("task.deps_done", id=t["id"], title=t["title"]), "task", f"task#{t['id']}")
 
 
 def _set_task_status(root: Path, tid: int, status: str, by: str, note: str, *, owner_override: str | None = None) -> tuple[dict, list[dict]]:
@@ -809,12 +1152,12 @@ def cmd_task(root: Path, a: argparse.Namespace) -> int:
     if act == "next":
         mine = [t for t in _items(root, "tasks") if t["owner"] == me and t["status"] in ("claimed", "blocked")]
         free = [t for t in _items(root, "tasks") if t["status"] == "open"]
-        for label, ts in (("내 작업", mine), ("가져갈 수 있는 작업", free)):
+        for label, ts in ((_t("task.mine"), mine), (_t("task.free"), free)):
             if ts:
                 t = min(ts, key=lambda t: (PRIORITIES[t.get("priority", "normal")], t["id"]))
-                print(f"{label}: {_task_line(t)}" + ("" if label == "내 작업" else f"\n→ `wrn task claim {t['id']}`"))
+                print(f"{label}: {_task_line(t)}" + ("" if ts is mine else f"\n→ `wrn task claim {t['id']}`"))
                 return 0
-        print("할 작업 없음 (waiting 작업은 선행 작업이 끝나면 열림)")
+        print(_t("task.none"))
         return 0
     if act == "add":
         _forbid_helper(root, me, "task add")
@@ -840,9 +1183,9 @@ def cmd_task(root: Path, a: argparse.Namespace) -> int:
                  "updated_at": now_iso(), "notes": []}
             _write_json(root / "tasks" / f"{tid}.json", t)
         to = [a.assign] if a.assign else list(_agents(root))
-        hint = ("선행 작업이 끝나면 열립니다." if waiting else "배정되었습니다." if a.assign
-                else f"하실 분은 `wrn task claim {tid}`.")
-        _notify(root, me, to, f"[작업 #{tid} · {a.priority}] {a.title}\n{t['body']}\n{hint}".strip(), "task", f"task#{tid}")
+        hint = (_t("task.hint_waiting") if waiting else _t("task.hint_assigned") if a.assign
+                else _t("task.hint_claim", id=tid))
+        _notify(root, me, to, _t("task.added", id=tid, priority=a.priority, title=a.title, body=t["body"], hint=hint).strip(), "task", f"task#{tid}")
         print(f"[wrn] task #{tid} created ({status})")
         return 0
     _forbid_helper(root, me, f"task {act}")
@@ -872,7 +1215,7 @@ def cmd_task(root: Path, a: argparse.Namespace) -> int:
     notify_to = [t["created_by"], prev_owner, t["owner"]]
     if t["status"] == "open":
         notify_to += list(_agents(root))
-    _notify(root, me, notify_to, f"[작업 #{t['id']}] {t['title']} — {me}: {note}", "task", f"task#{t['id']}")
+    _notify(root, me, notify_to, _t("task.updated", id=t["id"], title=t["title"], me=me, note=note), "task", f"task#{t['id']}")
     _announce_opened(root, opened)
     print(f"[wrn] task #{t['id']} {t['status']} (owner {t['owner'] or '-'})")
     return 0
@@ -906,7 +1249,7 @@ def cmd_review(root: Path, a: argparse.Namespace) -> int:
             try:
                 body = (body + "\n" + _graph().review_impact(root, sys.modules[__name__], me, a.commit)).strip()
             except Exception as e:  # advisory only
-                print(f"[wrn graph] 리뷰 영향 범위 생략: {e}")
+                print(_t("graph.review_skipped", error=e))
         with _locked(root):
             if a.task:
                 _item(root, "tasks", a.task, "task")
@@ -915,9 +1258,8 @@ def cmd_review(root: Path, a: argparse.Namespace) -> int:
                 "id": rid, "by": me, "reviewers": reviewers, "commit": a.commit, "task": a.task,
                 "body": body, "status": "pending", "verdicts": {}, "at": now_iso(), "comments": []})
             if a.task:
-                _set_task_status(root, a.task, "review", me, f"리뷰 요청 R{rid}")
-        _notify(root, me, reviewers, f"[리뷰 R{rid}] commit {a.commit or '-'} task {a.task or '-'}\n{body}\n"
-                f"확인 후 `wrn review approve {rid}` 또는 `wrn review changes {rid} --body 이유`", "review", f"R{rid}")
+                _set_task_status(root, a.task, "review", me, _t("review.task_note", id=rid))
+        _notify(root, me, reviewers, _t("review.request", id=rid, commit=a.commit or "-", task=a.task or "-", body=body), "review", f"R{rid}")
         print(f"[wrn] review R{rid} requested from {', '.join(reviewers)}")
         return 0
     body = _body(a, required=False).rstrip()
@@ -947,10 +1289,10 @@ def cmd_review(root: Path, a: argparse.Namespace) -> int:
                     _, opened = _set_task_status(root, r["task"], "done", me, f"R{r['id']} approved")
         _write_json(p, r)
     if remaining:
-        _notify(root, me, [r["by"]], f"[리뷰 R{r['id']} 부분 승인 ({me})] 남은 리뷰어: {', '.join(remaining)}\n{body}".strip(), "review", f"R{r['id']}")
+        _notify(root, me, [r["by"]], _t("review.partial", id=r["id"], me=me, remaining=", ".join(remaining), body=body).strip(), "review", f"R{r['id']}")
         print(f"[wrn] R{r['id']} approved by {me} (waiting on {', '.join(remaining)})")
     else:
-        _notify(root, me, [r["by"]], f"[리뷰 R{r['id']} {r['status']}] {body}".strip(), "review", f"R{r['id']}")
+        _notify(root, me, [r["by"]], _t("review.verdict", id=r["id"], status=r["status"], body=body).strip(), "review", f"R{r['id']}")
         _announce_opened(root, opened)
         print(f"[wrn] R{r['id']} {r['status']}")
     return 0
@@ -966,7 +1308,7 @@ def cmd_ask(root: Path, me: str, title: str, body: str, to: str) -> int:
         qid = _next_id(root / "forum")
         _write_json(root / "forum" / f"{qid}.json", {"id": qid, "title": title, "body": body.rstrip(), "by": me, "at": now_iso(),
                                                      "status": "open", "accepted": None, "posts": []})
-    _notify(root, me, names, f"[질문 Q{qid}] {title}\n{body.rstrip()}\n답변: `wrn answer {qid} --body ...`".strip(), "question", f"Q{qid}")
+    _notify(root, me, names, _t("q.asked", id=qid, title=title, body=body.rstrip()).strip(), "question", f"Q{qid}")
     print(f"[wrn] question Q{qid} posted")
     return 0
 
@@ -981,7 +1323,7 @@ def cmd_answer(root: Path, me: str, qid: int, body: str) -> int:
         n = len(q["posts"]) + 1
         q["posts"].append({"n": n, "by": me, "at": now_iso(), "body": body.rstrip()})
         _write_json(p, q)
-    _notify(root, me, [q["by"], *(x["by"] for x in q["posts"])], f"[Q{qid} 답변 {n}] {q['title']}\n{body.rstrip()}", "answer", f"Q{qid}")
+    _notify(root, me, [q["by"], *(x["by"] for x in q["posts"])], _t("q.answer", id=qid, n=n, title=q["title"], body=body.rstrip()), "answer", f"Q{qid}")
     print(f"[wrn] answered Q{qid} (#{n})")
     return 0
 
@@ -1001,9 +1343,9 @@ def cmd_resolve(root: Path, me: str, qid: int, accept: int | None) -> int:
         _write_json(p, q)
         if accept:
             post = q["posts"][accept - 1]
-            _decide(root, f"Q{qid}", q["title"], f"질문: {q['body']}\n\n채택 답변({post['by']}): {post['body']}", me)
+            _decide(root, f"Q{qid}", q["title"], _t("q.decision", question=q["body"], by=post["by"], answer=post["body"]), me)
     _notify(root, me, [q["by"], *(x["by"] for x in q["posts"])],
-            f"[Q{qid} 해결] {q['title']}" + (f" — 채택: 답변 {accept}" if accept else ""), "answer", f"Q{qid}")
+            _t("q.resolved", id=qid, title=q["title"]) + (_t("q.accepted_suffix", n=accept) if accept else ""), "answer", f"Q{qid}")
     print(f"[wrn] Q{qid} resolved")
     return 0
 
@@ -1020,8 +1362,8 @@ def cmd_thread(root: Path, qid: int) -> int:
     _, q = _item(root, "forum", qid, "question")
     print(f"Q{q['id']} [{q['status']}] {q['title']}\nby {q['by']} at {q['at']}\n\n{q['body']}\n")
     for x in q["posts"]:
-        mark = " ✔ 채택" if q["accepted"] == x["n"] else ""
-        print(f"── 답변 {x['n']} · {x['by']} · {x['at']}{mark}\n{x['body']}\n")
+        mark = _t("q.accepted_mark") if q["accepted"] == x["n"] else ""
+        print(_t("q.answer_head", n=x["n"], by=x["by"], at=x["at"], mark=mark, body=x["body"]))
     return 0
 
 
@@ -1045,7 +1387,8 @@ def cmd_poll(root: Path, a: argparse.Namespace) -> int:
             who = ", ".join(v for v, c in p["votes"].items() if c == o)
             print(f"  {o:20s} {n}  {who}")
         missing = [v for v in p["voters"] if v not in p["votes"]]
-        print(f"  아직 안 함: {', '.join(missing) or '-'}" + (f"\n확정: {p['decision']} ({p['decided_by']})" if p.get("decision") else ""))
+        print(_t("poll.missing", names=", ".join(missing) or "-")
+              + (_t("poll.decided_line", decision=p["decision"], by=p["decided_by"]) if p.get("decision") else ""))
         return 0
     me = _require(root, a.me)
     _touch(root, me)
@@ -1058,7 +1401,7 @@ def cmd_poll(root: Path, a: argparse.Namespace) -> int:
             pid = _next_id(root / "polls")
             _write_json(root / "polls" / f"{pid}.json", {"id": pid, "title": a.title, "options": options, "by": me,
                                                          "at": now_iso(), "voters": voters, "votes": {}, "status": "open"})
-        _notify(root, me, voters, f"[투표 P{pid}] {a.title}\n선택지: {', '.join(options)}\n`wrn poll vote {pid} <선택지>`", "poll", f"P{pid}")
+        _notify(root, me, voters, _t("poll.created", id=pid, title=a.title, options=", ".join(options)), "poll", f"P{pid}")
         print(f"[wrn] poll P{pid} created")
         return 0
     with _locked(root):
@@ -1086,13 +1429,13 @@ def cmd_poll(root: Path, a: argparse.Namespace) -> int:
                 raise AstError(f"choose one of: {', '.join(p['options'])}")
             p.update(status="decided", decision=choice, decided_by=me)
             _write_json(path, p)
-            _decide(root, f"P{p['id']}", p["title"], f"결정: {choice}\n득표: {_tally(p)}", me)
+            _decide(root, f"P{p['id']}", p["title"], _t("poll.decision", choice=choice, tally=_tally(p)), me)
     if act == "vote":
         print(f"[wrn] voted {a.option} on P{p['id']}")
         if complete:
-            _notify(root, "warren", [p["by"], USER], f"[투표 P{p['id']}] 전원 투표 완료: {_tally(p)}\n확정: `wrn poll decide {p['id']}`", "poll", f"P{p['id']}")
+            _notify(root, "warren", [p["by"], USER], _t("poll.all_voted", id=p["id"], tally=_tally(p)), "poll", f"P{p['id']}")
     else:
-        _notify(root, me, p["voters"] + [USER], f"[투표 P{p['id']} 확정] {p['title']} → {p['decision']}", "poll", f"P{p['id']}")
+        _notify(root, me, p["voters"] + [USER], _t("poll.decided", id=p["id"], title=p["title"], decision=p["decision"]), "poll", f"P{p['id']}")
         print(f"[wrn] P{p['id']} decided: {p['decision']}")
     return 0
 
@@ -1112,7 +1455,7 @@ def _consensus(root: Path, d: dict) -> bool:
     if all(d["stances"].get(n, {}).get("rev") == rev and d["stances"][n]["stance"] == "agree" for n in d["participants"]):
         d.update(status="agreed", outcome=d["revisions"][-1]["text"], closed_at=now_iso())
         _decide(root, f"debate#{d['id']} ({d['type']})", d["title"],
-                f"참여자 전원 합의: {', '.join(d['participants'])}\n\n{d['outcome']}", "전원 합의")
+                _t("debate.consensus", names=", ".join(d["participants"]), outcome=d["outcome"]), _t("debate.consensus_by"))
         return True
     return False
 
@@ -1120,11 +1463,11 @@ def _consensus(root: Path, d: dict) -> bool:
 def _debate_view(d: dict) -> str:
     rev = len(d["revisions"])
     lines = [f"debate #{d['id']} [{d['status']}] ({d['type']}) {d['title']}  — by {d['by']}",
-             f"현재 안 (rev {rev}, {d['revisions'][-1]['by']}):", d["revisions"][-1]["text"], "", "입장:"]
+             _t("debate.current", rev=rev, by=d["revisions"][-1]["by"]), d["revisions"][-1]["text"], "", _t("debate.stances")]
     for n in d["participants"]:
         s = d["stances"].get(n)
         if not s or s["rev"] != rev:
-            lines.append(f"  {n:14s} (표명 필요)")
+            lines.append(f"  {n:14s} {_t('debate.owed')}")
         else:
             lines.append(f"  {n:14s} {s['stance']:7s} {s.get('reason', '')}")
     return "\n".join(lines)
@@ -1138,13 +1481,13 @@ def cmd_debate(root: Path, a: argparse.Namespace) -> int:
                 continue
             owes = _owes(d) if d["status"] == "open" else []
             print(f"D{d['id']:<4} {d['status']:7s} {d['type']:8s} rev{len(d['revisions'])}  {d['title']}"
-                  + (f"  (표명 필요: {', '.join(owes)})" if owes else ""))
+                  + (_t("debate.owed_list", names=", ".join(owes)) if owes else ""))
         return 0
     if act == "show":
         _, d = _item(root, "debates", a.id, "debate")
         print(_debate_view(d))
         if d["posts"]:
-            print("\n논의:")
+            print(_t("debate.discussion"))
             for x in d["posts"]:
                 print(f"── {x['by']} · {x['at']}\n{x['body']}")
         return 0
@@ -1167,10 +1510,9 @@ def cmd_debate(root: Path, a: argparse.Namespace) -> int:
                  "participants": participants, "revisions": [{"by": me, "at": now_iso(), "text": body}],
                  "stances": {}, "posts": []}
             if me in participants:
-                d["stances"][me] = {"rev": 1, "stance": "agree", "reason": "제안자", "at": now_iso()}
+                d["stances"][me] = {"rev": 1, "stance": "agree", "reason": _t("debate.proposer"), "at": now_iso()}
             _write_json(root / "debates" / f"{did}.json", d)
-        _notify(root, me, participants + [USER], f"[토론 D{did} 열림 · {a.type}] {a.title}\n\n{body}\n\n"
-                f"직접 검증한 뒤 `wrn debate agree {did}` 또는 `wrn debate object {did} --body 이유`. 전원 동의 전에는 아무도 종료할 수 없습니다.",
+        _notify(root, me, participants + [USER], _t("debate.opened", id=did, type=a.type, title=a.title, body=body),
                 "debate", f"debate#{did}")
         print(f"[wrn] debate D{did} opened with {', '.join(participants)}")
         return 0
@@ -1181,9 +1523,9 @@ def cmd_debate(root: Path, a: argparse.Namespace) -> int:
         if act == "close":
             if me != USER:
                 raise AstError("only the user can force-close a debate", EXIT_CONFLICT)
-            d.update(status="closed", outcome=body or "(사용자가 종결)", closed_at=now_iso())
-            _decide(root, f"debate#{d['id']} ({d['type']})", d["title"], f"사용자 강제 종결\n\n{d['outcome']}", USER)
-            note = f"사용자가 강제 종결: {d['outcome']}"
+            d.update(status="closed", outcome=body or _t("debate.user_closed_outcome"), closed_at=now_iso())
+            _decide(root, f"debate#{d['id']} ({d['type']})", d["title"], _t("debate.user_closed_decision", outcome=d["outcome"]), USER)
+            note = _t("debate.user_closed_note", outcome=d["outcome"])
         elif me not in d["participants"] and me != USER and not (act == "say" and _is_helper(root, me)):
             raise AstError(f"{me} is not a participant of D{d['id']}", EXIT_CONFLICT)
         elif act == "say":
@@ -1196,8 +1538,8 @@ def cmd_debate(root: Path, a: argparse.Namespace) -> int:
             if not body:
                 raise AstError("propose needs --body with the full revised proposal")
             d["revisions"].append({"by": me, "at": now_iso(), "text": body})
-            d["stances"] = {me: {"rev": len(d["revisions"]), "stance": "agree", "reason": "제안자", "at": now_iso()}} if me in d["participants"] else {}
-            note = f"{me}가 새 안(rev {len(d['revisions'])}) 제시 → 모든 입장 초기화, 전원 다시 표명\n\n{body}"
+            d["stances"] = {me: {"rev": len(d["revisions"]), "stance": "agree", "reason": _t("debate.proposer"), "at": now_iso()}} if me in d["participants"] else {}
+            note = _t("debate.new_rev", me=me, rev=len(d["revisions"]), body=body)
         else:  # agree / object
             _forbid_helper(root, me, f"debate {act}")
             if me == USER:
@@ -1206,14 +1548,14 @@ def cmd_debate(root: Path, a: argparse.Namespace) -> int:
                 raise AstError("object needs --body with the reason (and ideally what would make you agree)")
             d["stances"][me] = {"rev": len(d["revisions"]), "stance": "agree" if act == "agree" else "object",
                                 "reason": body, "at": now_iso()}
-            note = f"{me}: {'동의' if act == 'agree' else '반대'}" + (f" — {body}" if body else "")
+            note = f"{me}: {_t('debate.agree') if act == 'agree' else _t('debate.object')}" + (f" — {body}" if body else "")
         agreed = _consensus(root, d)
         _write_json(path, d)
     if agreed:
-        done_hint = "\n종료 합의: 문서 정리 후 `wrn leave`." if d["type"] == "done" else ""
-        _notify(root, me, d["participants"] + [USER], f"[토론 D{d['id']} 합의 완료] {d['title']}\n{note}\n\n{d['outcome']}{done_hint}", "debate", f"debate#{d['id']}")
+        done_hint = _t("debate.done_hint") if d["type"] == "done" else ""
+        _notify(root, me, d["participants"] + [USER], _t("debate.agreed", id=d["id"], title=d["title"], note=note, outcome=d["outcome"], hint=done_hint), "debate", f"debate#{d['id']}")
     else:
-        _notify(root, me, d["participants"] + [USER], f"[토론 D{d['id']}] {d['title']}\n{note}", "debate", f"debate#{d['id']}")
+        _notify(root, me, d["participants"] + [USER], _t("debate.update", id=d["id"], title=d["title"], note=note), "debate", f"debate#{d['id']}")
     print(_debate_view(d))
     return 0
 
@@ -1281,7 +1623,7 @@ def cmd_lock(root: Path, action: str, me: str | None, paths: list[str], note: st
             for w in _graph().lock_warnings(root, sys.modules[__name__], me, keys)[:15]:
                 print(f"[wrn graph] ⚠ {w}")
         except Exception as e:  # the graph is advisory: never fail a lock because of it
-            print(f"[wrn graph] 영향 범위 확인 생략: {e}")
+            print(_t("graph.impact_skipped", error=e))
     return 0
 
 
@@ -1353,7 +1695,7 @@ def cmd_progress(progress_file: Path, *, sender: str, body: str, task: str, stat
         with progress_file.open("a+", encoding="utf-8", newline="\n") as fh:
             fh.seek(0, os.SEEK_END)
             if fh.tell() == 0:
-                fh.write(_PROGRESS_HEADER)
+                fh.write(_t("progress.header"))
             fh.write(entry)
             fh.flush()
             os.fsync(fh.fileno())
@@ -1387,7 +1729,7 @@ def cmd_status(root: Path, *, reap: bool = False) -> int:
     debates = [d for d in _items(root, "debates") if d["status"] == "open"]
     print(f"open debates: {len(debates)}")
     for d in debates:
-        print(f"  D{d['id']:<4} {d['type']:8s} {d['title']}  표명 필요: {', '.join(_owes(d)) or '-'}")
+        print(f"  D{d['id']:<4} {d['type']:8s} {d['title']}  " + _t("debate.owed_status", names=", ".join(_owes(d)) or "-"))
     tasks = _items(root, "tasks")
     print("tasks:  " + " · ".join(f"{s} {sum(t['status'] == s for t in tasks)}" for s in (*TASK_STATUSES, "waiting")))
     for t in sorted((t for t in tasks if t["status"] != "done"), key=lambda t: (PRIORITIES[t.get("priority", "normal")], t["id"])):
@@ -1434,12 +1776,14 @@ def cmd_log(root: Path, n: int, follow: bool) -> int:
             return 0
 
 
-def cmd_setup(target: Path) -> int:
+def cmd_setup(target: Path, lang_opt: str | None = None) -> int:
     root = target.resolve() / TUNNEL
     legacy = next((target.resolve() / t for t in LEGACY_TUNNELS if (target.resolve() / t / ".lock").exists()), None)
     if legacy and not root.exists():  # a tunnel from before the rename: keep it (worktrees and history live there)
         root = legacy
-        print(f"[wrn] keeping the existing tunnel {root} (made before the rename; it works as before)")
+    lg = set_lang(root, lang_opt)
+    if root == legacy:
+        print(_t("setup.legacy", root=root))
     for d in (*ITEM_DIRS, f"mail/{USER}"):
         (root / d).mkdir(parents=True, exist_ok=True)
     (root / ".lock").touch()  # marks a live tunnel (a committed copy inside a worktree has none)
@@ -1448,33 +1792,39 @@ def cmd_setup(target: Path) -> int:
     missing = [x for x in GITIGNORE if x not in have]
     if missing:  # messages are ephemeral; tasks/forum/progress/decisions can be committed
         gi.write_text("\n".join(have + missing) + "\n", encoding="utf-8")
-    if not (root / "PROTOCOL.md").exists():  # keep project-local edits on re-run
-        (root / "PROTOCOL.md").write_text(RULES_MD, encoding="utf-8")
+    if lang_opt:  # remembered for every agent of this tunnel ($WARREN_LANG still wins per process)
+        cfg = _config(root)
+        cfg["lang"] = lg
+        _write_json(root / "config.json", cfg)
+    proto = root / "PROTOCOL.md"
+    current = proto.read_text(encoding="utf-8") if proto.exists() else None
+    if current is None or (current != RULES[lg] and current in RULES.values()):
+        proto.write_text(RULES[lg], encoding="utf-8")  # new, or a stock copy in the other language
+    elif current != RULES[lg]:  # keep project-local edits on re-run
+        print(t("setup.proto_kept", path=proto))
     old = target.resolve() / ".cgt"  # import history from the 2-agent cgt tunnel
     for src, dst in ((old / "PROGRESS.md", root / "PROGRESS.md"), (old / "inbox" / "transcript.md", root / "transcript.md")):
         if src.exists() and not dst.exists():
             shutil.copy2(src, dst)
-            print(f"[wrn] imported {src}")
-    print(f"[wrn] tunnel ready at {root}")
-    print("[wrn] next, in each agent: `wrn join <name> --kind <claude|gemini|...> --role ...` then `wrn rule --for <name>`")
-    print("[wrn] you: `wrn say \"...\"`, `wrn log -f`, `wrn status`, `wrn serve` (web dashboard)")
+            print(_t("setup.imported", src=src))
+    print(_t("setup.ready", root=root, lang=lg))
     return 0
 
 
 def cmd_rule(root: Path | None, me: str | None) -> int:
     proto = root / "PROTOCOL.md" if root else None
-    text = proto.read_text(encoding="utf-8") if proto and proto.exists() else RULES_MD
+    text = proto.read_text(encoding="utf-8") if proto and proto.exists() else rules_text()
     if root is None:
-        sys.stdout.write("> 아직 터널이 없습니다. 작업 폴더에서 먼저 `wrn setup`.\n")
+        sys.stdout.write(t("rule.no_tunnel") + "\n")
     else:
         agents = _agents(root)
         listing = ", ".join(f"{n}({a.get('role') or a.get('kind')})" for n, a in agents.items()) or "-"
-        sys.stdout.write(f"> 터널: {root}\n> 등록된 에이전트: {listing}\n")
+        sys.stdout.write(t("rule.header", root=root, listing=listing) + "\n")
         if me and me not in agents:
-            sys.stdout.write(f"> {me}는 아직 등록되지 않았습니다: `wrn join {me} --kind ... --role ...`\n")
+            sys.stdout.write(t("rule.not_joined", me=me) + "\n")
     if me:
         text = text.replace("<me>", me)
-        sys.stdout.write(f"> 당신은 **{me}** 입니다. 다른 에이전트의 CLI를 실행하지 마세요.\n")
+        sys.stdout.write(t("rule.you_are", me=me) + "\n")
     sys.stdout.write("\n" + text)
     return 0
 
@@ -1525,19 +1875,18 @@ def cmd_hook(stdin_text: str, kind: str | None = None, event: str | None = None)
         me = _session_agent(root, ev.get("session_id")) if root else None
         if not me:
             return 0
+        set_lang(root)
         _touch(root, me)
         if name == "Stop":
             debates = [d for d in _items(root, "debates") if d["status"] == "open" and me in d["participants"]]
             owed = [d for d in debates if me in _owes(d)]
             if owed:
                 reason = "\n\n".join(_debate_view(d) for d in owed)
-                reason = (f"[wrn] 토론에서 {me}의 입장 표명이 필요합니다. 직접 검증한 뒤 "
-                          f"`wrn debate agree <id>` 또는 `wrn debate object <id> --body 이유`를 실행하세요.\n\n{reason}")
+                reason = _t("hook.owed", me=me, views=reason)
             elif debates and not _is_waiting(root, me):
-                reason = (f"[wrn] 진행 중인 토론({', '.join('D' + str(d['id']) for d in debates)})이 합의 전입니다. "
-                          f"종료하지 말고 `wrn wait --for {me}`를 백그라운드로 실행해 계속 들으세요.")
+                reason = _t("hook.open_debates", ids=", ".join("D" + str(d["id"]) for d in debates), me=me)
             elif not _is_waiting(root, me) and (msgs := _consume_unread(root, me)):
-                reason = f"[wrn] 멈추기 직전에 {me}에게 새 메시지 {len(msgs)}건이 도착했습니다:\n\n" + "\n".join(_fmt(m) for m in msgs)
+                reason = _t("hook.unread_stop", me=me, n=len(msgs), msgs="\n".join(_fmt(m) for m in msgs))
             else:
                 return 0
             print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
@@ -1545,7 +1894,7 @@ def cmd_hook(stdin_text: str, kind: str | None = None, event: str | None = None)
         msgs = _consume_unread(root, me)
         if not msgs:
             return 0
-        text = f"[wrn] {me}에게 온 새 메시지 {len(msgs)}건 (이미 읽음 처리됨):\n\n" + "\n".join(_fmt(m) for m in msgs)
+        text = _t("hook.unread", me=me, n=len(msgs), msgs="\n".join(_fmt(m) for m in msgs))
         print(json.dumps({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}, ensure_ascii=False))
     except Exception as e:  # a hook must never break the session
         sys.stderr.write(f"[wrn hook] {e}\n")
@@ -1597,7 +1946,7 @@ def _activity():
 
 # ── web dashboard ─────────────────────────────────────────────────────────────
 
-_PAGE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+_PAGE = """<!doctype html><html lang="@@lang@@"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Warren dashboard</title><style>
 :root{--bg:#fafafa;--fg:#1d1d1f;--card:#fff;--line:#ddd;--accent:#2563eb}
 @media (prefers-color-scheme:dark){:root{--bg:#111;--fg:#eee;--card:#1b1b1b;--line:#333;--accent:#60a5fa}}
@@ -1608,10 +1957,10 @@ pre{white-space:pre-wrap;word-break:break-word;margin:0;font:12px/1.45 ui-monosp
 textarea{width:100%;box-sizing:border-box;min-height:80px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px;font:inherit}
 button{margin-top:8px;padding:6px 14px;border:0;border-radius:6px;background:var(--accent);color:#fff;font:inherit;cursor:pointer}
 h2{font-size:14px;margin:0 0 8px}</style></head><body><main>
-<section><h2>모두에게 말하기 (wrn say)</h2><form id="f"><textarea name="body" required></textarea><button>보내기</button> <span id="ok"></span></form>
-<h2 style="margin-top:16px">상태</h2><pre id="status"></pre></section>
-<section><h2>대화</h2><pre id="log"></pre></section>
-<section style="grid-column:1/-1"><h2>활동 (훅·파일 감시·wrn shell) <select id="ag"><option value="">전체</option></select></h2>
+<section><h2>@@dash.say@@</h2><form id="f"><textarea name="body" required></textarea><button>@@dash.send@@</button> <span id="ok"></span></form>
+<h2 style="margin-top:16px">@@dash.status@@</h2><pre id="status"></pre></section>
+<section><h2>@@dash.chat@@</h2><pre id="log"></pre></section>
+<section style="grid-column:1/-1"><h2>@@dash.activity@@ <select id="ag"><option value="">@@dash.all@@</option></select></h2>
 <pre id="now" style="margin-bottom:8px"></pre><pre id="act"></pre></section></main><script>
 const T=new URLSearchParams(location.search).get('t');
 function keepEnd(el,txt){const atEnd=el.scrollTop+el.clientHeight>=el.scrollHeight-20;el.textContent=txt;if(atEnd)el.scrollTop=el.scrollHeight}
@@ -1619,11 +1968,23 @@ async function tick(){const r=await fetch('/api?t='+encodeURIComponent(T));if(!r
 document.getElementById('status').textContent=j.status;keepEnd(document.getElementById('log'),j.log);
 const sel=document.getElementById('ag');for(const n of j.agents||[]){if(![...sel.options].some(o=>o.value===n)){const o=document.createElement('option');o.value=o.textContent=n;sel.appendChild(o)}}
 const a=await fetch('/api/activity?n=300&agent='+encodeURIComponent(sel.value)+'&t='+encodeURIComponent(T));if(!a.ok)return;const k=await a.json();
-document.getElementById('now').textContent=k.now;keepEnd(document.getElementById('act'),k.text||'아직 기록이 없습니다.')}
+document.getElementById('now').textContent=k.now;keepEnd(document.getElementById('act'),k.text||@@js:dash.empty@@)}
 document.getElementById('f').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.target);fd.append('t',T);
 const r=await fetch('/say',{method:'POST',body:new URLSearchParams(fd)});const txt=await r.text();
-document.getElementById('ok').textContent=r.ok?'보냄':('실패: '+txt.trim());
+document.getElementById('ok').textContent=r.ok?@@js:dash.sent@@:(@@js:dash.failed@@+txt.trim());
 if(r.ok)e.target.reset();tick()};tick();setInterval(tick,3000);</script></body></html>"""
+
+
+def _page() -> str:
+    """The dashboard page in the tunnel's language."""
+    def fill(m: re.Match) -> str:
+        key = m.group(1)
+        if key == "lang":
+            return lang()
+        if key.startswith("js:"):
+            return json.dumps(_t(key[3:]), ensure_ascii=False).replace("<", "\\u003c")
+        return html.escape(_t(key))
+    return re.sub(r"@@([a-z:._]+)@@", fill, _PAGE)
 
 
 def _capture(fn, *args, **kwargs) -> tuple[int, str]:
@@ -1687,7 +2048,7 @@ def _make_server(root: Path, port: int):
             if u.path == "/":
                 return self._send(200, _app().page(root), "text/html; charset=utf-8")
             if u.path == "/classic":
-                return self._send(200, _PAGE, "text/html; charset=utf-8")
+                return self._send(200, _page(), "text/html; charset=utf-8")
             if u.path == "/api/state":
                 return self._send(200, json.dumps(_app().state(root), ensure_ascii=False), "application/json")
             if u.path == "/api":
@@ -1914,6 +2275,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add_sub(sub, "setup", help="create .warren/ in DIR (default cwd)")
     p.add_argument("target", nargs="?", type=Path, default=Path("."))
+    p.add_argument("--lang", choices=LANGS, default=None,
+                   help="language of PROTOCOL.md and messages (default en; stored in .warren/config.json)")
     me_arg(add_sub(sub, "rule", help="print the rules for an agent"))
     p = add_sub(sub, "join", help="register an agent")
     p.add_argument("name")
@@ -2141,7 +2504,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         c = a.command
         if c == "setup":
-            return cmd_setup(a.target)
+            return cmd_setup(a.target, a.lang)
         if c == "hook":
             try:
                 text = sys.stdin.read()
@@ -2152,6 +2515,7 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_hook_install(a.settings, a.kind, a.remove, a.list_only)
         env_dir = _env("DIR")
         root = a.dir or (Path(env_dir) if env_dir else None) or _find_tunnel(Path.cwd())
+        set_lang(root)
         if _env("HELPER_LOCKED") == "1":
             locked_dir = Path(env_dir).resolve() if env_dir else None
             if locked_dir is None or root is None or root.resolve() != locked_dir:
