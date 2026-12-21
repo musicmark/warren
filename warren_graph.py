@@ -32,6 +32,11 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+# Windows: start console children (git, taskkill, python) without a console window of their own.
+# Without this, a process that has no visible console (the background watcher, hooks run by a GUI app)
+# makes Windows pop up a new cmd window for every child, which flashes on screen.
+NO_WINDOW: dict = {"creationflags": 0x08000000} if os.name == "nt" else {}  # CREATE_NO_WINDOW
+
 EXTRACTOR_VERSION = "1"
 MAX_FILE_BYTES = 1_000_000
 REFRESH_THROTTLE_SEC = 2.0
@@ -455,7 +460,7 @@ def _ensure_blob(conn: sqlite3.Connection, blob: str, lang: str, data: bytes) ->
 
 def _list_files(path: Path) -> list[str]:
     r = subprocess.run(["git", "-C", str(path), "ls-files", "-co", "--exclude-standard", "-z"],
-                       capture_output=True, check=False)
+                       capture_output=True, check=False, **NO_WINDOW)
     if r.returncode == 0:
         rels = [x for x in r.stdout.decode("utf-8", "replace").split("\0") if x]
     else:
@@ -480,7 +485,7 @@ def _wanted(rel: str) -> bool:
 
 
 def _git_z(path: Path, *args: str) -> list[str] | None:
-    r = subprocess.run(["git", "-C", str(path), *args], capture_output=True, check=False)
+    r = subprocess.run(["git", "-C", str(path), *args], capture_output=True, check=False, **NO_WINDOW)
     return [x for x in r.stdout.decode("utf-8", "replace").split("\0") if x] if r.returncode == 0 else None
 
 
@@ -508,7 +513,7 @@ def _cat_blobs(path: Path, blobs: list[str]) -> dict[str, bytes]:
     if not blobs:
         return {}
     r = subprocess.run(["git", "-C", str(path), "cat-file", "--batch"], input="\n".join(blobs).encode() + b"\n",
-                       capture_output=True, check=False)
+                       capture_output=True, check=False, **NO_WINDOW)
     out, data, i = {}, r.stdout, 0
     while i < len(data):
         nl = data.index(b"\n", i)
@@ -851,7 +856,7 @@ def review_impact(root: Path, core, me: str, commit: str) -> str:
     repo = views.get(me, root.parent.resolve())
 
     def git(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=False)
+        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=False, **NO_WINDOW)
 
     r = git("diff-tree", "--no-commit-id", "-r", "--root", "--name-only", "-z", commit)
     if r.returncode != 0:

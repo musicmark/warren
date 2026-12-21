@@ -25,6 +25,11 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+# Windows: start console children (git, taskkill, python) without a console window of their own.
+# Without this, a process that has no visible console (the background watcher, hooks run by a GUI app)
+# makes Windows pop up a new cmd window for every child, which flashes on screen.
+NO_WINDOW: dict = {"creationflags": 0x08000000} if os.name == "nt" else {}  # CREATE_NO_WINDOW
+
 W = None  # the warren module (set by warren._activity())
 
 ACTIVITY = "activity"
@@ -917,7 +922,9 @@ def spawn_watch(root: Path) -> bool:
     kw: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
                 "cwd": str(root.parent), "close_fds": True}
     if os.name == "nt":
-        kw["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP: a hidden console (not DETACHED_PROCESS, which has none), so the
+        # git processes the watcher runs every few seconds inherit it instead of each flashing a new cmd window.
+        kw["creationflags"] = 0x08000000 | 0x00000200
     else:
         kw["start_new_session"] = True
     try:
@@ -953,7 +960,7 @@ def _snapshot(base: Path) -> tuple[dict[str, object], dict[str, str]]:
     codes: dict[str, str] = {}
     if _git_ok(base):
         r = subprocess.run(["git", "-C", str(base), "status", "--porcelain=v1", "-z", "--untracked-files=all"],
-                           capture_output=True, check=False)
+                           capture_output=True, check=False, **NO_WINDOW)
         if r.returncode == 0:
             parts = r.stdout.decode("utf-8", errors="replace").split("\0")
             i = 0
@@ -999,7 +1006,8 @@ def _numstat(base: Path, files: list[str], codes: dict[str, str]) -> dict[str, s
     out: dict[str, str] = {}
     if _git_ok(base) and files:
         r = subprocess.run(["git", "-C", str(base), "diff", "--numstat", "HEAD", "--", *files[:50]],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+                           **NO_WINDOW)
         for line in r.stdout.splitlines():
             parts = line.split("\t")
             if len(parts) == 3:
@@ -1214,7 +1222,7 @@ def _argv(kind: str, exe: str, script: str) -> list[str]:
 def _kill_tree(p: subprocess.Popen) -> None:
     try:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, check=False)
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, check=False, **NO_WINDOW)
         else:
             import signal
             os.killpg(p.pid, signal.SIGKILL)
@@ -1261,7 +1269,7 @@ def cmd_shell(root: Path | None, me: str | None, shell: str, file: Path | None, 
     kw: dict = {"cwd": str(cwd) if cwd else None, "stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE,
                 "stderr": subprocess.PIPE, "env": env}
     if os.name == "nt":
-        kw["creationflags"] = 0x00000200  # CREATE_NEW_PROCESS_GROUP
+        kw["creationflags"] = 0x00000200 | 0x08000000  # CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW (output is piped)
     else:
         kw["start_new_session"] = True
     t0 = time.time()

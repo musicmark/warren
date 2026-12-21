@@ -931,3 +931,20 @@ def test_app_state_send_and_inbox(proj: Path) -> None:
         assert st["inbox"] == []
     finally:
         srv.kill()
+
+
+def test_windows_children_get_no_console_window(monkeypatch, tmp_path: Path) -> None:
+    """The watcher (and its git children) must not flash a cmd window on Windows."""
+    import importlib
+    sys.path.insert(0, str(SCRIPT.parent))
+    act = importlib.import_module("warren_activity")
+    act.W = importlib.import_module("warren")
+    calls: list[dict] = []
+    monkeypatch.setattr(act.subprocess, "Popen", lambda args, **kw: calls.append(kw))
+    assert act.spawn_watch(tmp_path)
+    if os.name == "nt":
+        assert act.NO_WINDOW == {"creationflags": 0x08000000}
+        flags = calls[0]["creationflags"]
+        assert flags & 0x08000000 and not flags & 0x00000008  # CREATE_NO_WINDOW, not DETACHED_PROCESS
+    else:
+        assert act.NO_WINDOW == {} and calls[0]["start_new_session"]

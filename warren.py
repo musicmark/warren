@@ -38,6 +38,11 @@ from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+# Windows: start console children (git, taskkill, python) without a console window of their own.
+# Without this, a process that has no visible console (the background watcher, hooks run by a GUI app)
+# makes Windows pop up a new cmd window for every child, which flashes on screen.
+NO_WINDOW: dict = {"creationflags": 0x08000000} if os.name == "nt" else {}  # CREATE_NO_WINDOW
+
 if os.name == "nt":
     import ctypes
     import ctypes.wintypes as _wintypes
@@ -1278,7 +1283,8 @@ def cmd_lock(root: Path, action: str, me: str | None, paths: list[str], note: st
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+                          **NO_WINDOW)
 
 
 def cmd_worktree(root: Path, action: str, me: str | None, base: str) -> int:
@@ -1772,7 +1778,7 @@ def cmd_mcp(root_hint: Path | None) -> int:
     def run_blocking(mid, cmd_args: list[str], stdin_text: str) -> None:
         env = {**os.environ, "PYTHONUTF8": "1"}
         r = subprocess.run([sys.executable, script_path, *cmd_args], input=stdin_text, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", env=env, check=False)
+                           encoding="utf-8", errors="replace", env=env, check=False, **NO_WINDOW)
         out = r.stdout + r.stderr
         reply(mid, {"content": [{"type": "text", "text": f"{out}\n(exit {r.returncode})"}], "isError": r.returncode != 0})
 

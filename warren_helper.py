@@ -23,6 +23,11 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+# Windows: start console children (git, taskkill, python) without a console window of their own.
+# Without this, a process that has no visible console (the background watcher, hooks run by a GUI app)
+# makes Windows pop up a new cmd window for every child, which flashes on screen.
+NO_WINDOW: dict = {"creationflags": 0x08000000} if os.name == "nt" else {}  # CREATE_NO_WINDOW
+
 GLOBAL_DIR = Path(__file__).resolve().parent
 GLOBAL_ENV_PATH = GLOBAL_DIR / "helper.env"
 
@@ -457,6 +462,7 @@ def _run_ast_subprocess(
         capture_output=True,
         timeout=timeout,
         env=env,
+        **NO_WINDOW,
     )
 
 
