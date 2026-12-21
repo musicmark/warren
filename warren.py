@@ -2572,7 +2572,9 @@ CMD_HELP: dict[str, tuple[str, str]] = {
     "app": ("Open the Warren desktop app (agents, conversation, tasks, debates, activity) in its own window.",
             "wrn app\nwrn app --no-window"),
     "mcp": ("MCP stdio server exposing a `wrn` tool to MCP clients.", "wrn mcp"),
-    "helper": ("Run the read-only NVIDIA NIM helper agent.", "wrn helper --test\nwrn helper --name nvidia"),
+    "helper": ("Run a read-only helper agent backed by an OpenAI-compatible API (NVIDIA NIM by default). "
+               "It answers questions and reviews and never edits files; the files and messages it reads are sent to that API.",
+               "wrn helper --init      # create a helper.env template\nwrn helper --test\nwrn helper --name nvidia"),
     "doctor": ("Check that this machine and tunnel are healthy: Python, tunnel, your registration, hooks, watcher, "
                "git, code graph, stale agents and locks. Prints a fix for every problem; exit 1 if any check fails.",
                "wrn doctor\nwrn doctor --for claude1"),
