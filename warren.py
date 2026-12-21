@@ -2782,6 +2782,14 @@ Register-ArgumentCompleter -Native -CommandName wrn, ast -ScriptBlock {{
     return 0
 
 
+def _item_id(text: str) -> int:
+    """argparse type for item ids: accepts 5, #5 and the prefixes Warren prints (T5, R5, Q5, P5, D5)."""
+    m = re.fullmatch(r"\s*[#A-Za-z]?(\d+)\s*", text)
+    if not m:
+        raise argparse.ArgumentTypeError(f"invalid id {text!r} (use a number such as 3, or as shown: D3, R3, #3)")
+    return int(m.group(1))
+
+
 def build_parser() -> argparse.ArgumentParser:
     dir_parent = argparse.ArgumentParser(add_help=False)
     dir_parent.add_argument("--dir", type=Path, default=argparse.SUPPRESS,
@@ -2870,13 +2878,13 @@ def build_parser() -> argparse.ArgumentParser:
     tp = add_sub(tsub, "list")
     tp.add_argument("--status", choices=(*TASK_STATUSES, "waiting"), default=None)
     tp.add_argument("--owner", default=None)
-    add_sub(tsub, "show").add_argument("id", type=int)
+    add_sub(tsub, "show").add_argument("id", type=_item_id)
     me_arg(add_sub(tsub, "next", help="your current task, else the best open one"))
     tp = add_sub(tsub, "claim")
-    tp.add_argument("id", type=int)
+    tp.add_argument("id", type=_item_id)
     me_arg(tp)
     tp = add_sub(tsub, "update")
-    tp.add_argument("id", type=int)
+    tp.add_argument("id", type=_item_id)
     me_arg(tp)
     tp.add_argument("--status", choices=TASK_STATUSES, default=None)
     tp.add_argument("--note", default=None)
@@ -2887,15 +2895,15 @@ def build_parser() -> argparse.ArgumentParser:
     me_arg(rp)
     rp.add_argument("--to", required=True)
     rp.add_argument("--commit", default=None)
-    rp.add_argument("--task", type=int, default=None)
+    rp.add_argument("--task", type=_item_id, default=None)
     body_args(rp, optional=True)
     for act in ("approve", "changes"):
         rp = add_sub(rsub, act)
-        rp.add_argument("id", type=int)
+        rp.add_argument("id", type=_item_id)
         me_arg(rp)
         body_args(rp, optional=True)
     add_sub(rsub, "list").add_argument("--pending", action="store_true")
-    add_sub(rsub, "show").add_argument("id", type=int)
+    add_sub(rsub, "show").add_argument("id", type=_item_id)
 
     p = add_sub(sub, "ask", help="post a question to the forum")
     p.add_argument("title")
@@ -2903,16 +2911,16 @@ def build_parser() -> argparse.ArgumentParser:
     body_args(p, optional=True)
     p.add_argument("--to", default="all")
     p = add_sub(sub, "answer", help="answer a forum question")
-    p.add_argument("id", type=int)
+    p.add_argument("id", type=_item_id)
     me_arg(p)
     body_args(p)
     p = add_sub(sub, "resolve", help="mark a question resolved")
-    p.add_argument("id", type=int)
+    p.add_argument("id", type=_item_id)
     me_arg(p)
     p.add_argument("--accept", type=int, default=None)
     p = add_sub(sub, "forum", help="list questions")
     p.add_argument("--open", action="store_true")
-    add_sub(sub, "thread", help="show a question with answers").add_argument("id", type=int)
+    add_sub(sub, "thread", help="show a question with answers").add_argument("id", type=_item_id)
 
     p = add_sub(sub, "poll", help="quick votes; creator or user decides")
     psub = p.add_subparsers(dest="action", required=True)
@@ -2922,15 +2930,15 @@ def build_parser() -> argparse.ArgumentParser:
     pp.add_argument("--options", required=True, help="comma separated")
     pp.add_argument("--to", default="all")
     pp = add_sub(psub, "vote")
-    pp.add_argument("id", type=int)
+    pp.add_argument("id", type=_item_id)
     pp.add_argument("option")
     me_arg(pp)
     pp = add_sub(psub, "decide")
-    pp.add_argument("id", type=int)
+    pp.add_argument("id", type=_item_id)
     pp.add_argument("option", nargs="?", default=None)
     me_arg(pp)
     add_sub(psub, "list")
-    add_sub(psub, "show").add_argument("id", type=int)
+    add_sub(psub, "show").add_argument("id", type=_item_id)
 
     p = add_sub(sub, "debate", help="decisions that need EVERY participant to agree (e.g. ending the session)")
     dsub = p.add_subparsers(dest="action", required=True)
@@ -2942,11 +2950,11 @@ def build_parser() -> argparse.ArgumentParser:
     dp.add_argument("--to", default="all")
     for act in ("say", "propose", "agree", "object", "close"):
         dp = add_sub(dsub, act)
-        dp.add_argument("id", type=int)
+        dp.add_argument("id", type=_item_id)
         me_arg(dp)
         body_args(dp, optional=True)
     add_sub(dsub, "list").add_argument("--open", action="store_true")
-    add_sub(dsub, "show").add_argument("id", type=int)
+    add_sub(dsub, "show").add_argument("id", type=_item_id)
 
     p = add_sub(sub, "lock", help="claim files before editing")
     p.add_argument("action", choices=("add", "release", "list"))

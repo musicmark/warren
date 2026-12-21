@@ -188,3 +188,15 @@ def test_until_retries_transient_read_errors() -> None:
     assert until(pred, timeout=5, interval=0) == "ok"
     with pytest.raises(PermissionError):
         until(lambda: (_ for _ in ()).throw(PermissionError(13, "x")), timeout=0.05, interval=0.01)
+
+
+def test_ids_accept_the_prefixes_warren_prints(proj: Path) -> None:
+    """Warren shows debates as D1, reviews as R1, tasks as #1: those forms must work as ids too."""
+    assert wrn(proj, "debate", "open", "ship?", "--from", "claude", "--body", "proposal").returncode == 0
+    for form in ("D1", "d1", "#1", "1"):
+        r = wrn(proj, "debate", "show", form)
+        assert r.returncode == 0 and "ship?" in r.stdout, (form, r.stdout, r.stderr)
+    assert wrn(proj, "task", "add", "t1", "--from", "claude").returncode == 0
+    assert wrn(proj, "task", "show", "#1").returncode == 0
+    bad = wrn(proj, "debate", "show", "D-1")
+    assert bad.returncode != 0 and "invalid id" in bad.stderr
