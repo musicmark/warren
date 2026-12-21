@@ -103,6 +103,12 @@ class _Stream(io.TextIOWrapper):
         return self.buffer.getvalue().decode("utf-8", "replace").replace("\r\n", "\n")
 
 
+def _fresh_process_state(w) -> None:
+    """Reset what a new `wrn` process would start without (module globals main() may leave behind)."""
+    if hasattr(w, "_LANG"):
+        w._LANG = None  # i18n: resolved lazily per process
+
+
 def _wrn_inproc(cwd: Path, args: tuple[str, ...], input_text: str | None, env: dict | None) -> subprocess.CompletedProcess[str]:
     w = warren_module()
     out, err, inp = _Stream(), _Stream(), _Stream((input_text or "").encode("utf-8"))
@@ -115,6 +121,7 @@ def _wrn_inproc(cwd: Path, args: tuple[str, ...], input_text: str | None, env: d
     try:
         os.chdir(cwd)
         sys.stdin = inp
+        _fresh_process_state(w)
         with redirect_stdout(out), redirect_stderr(err):
             try:
                 code = w.main(list(args))

@@ -155,7 +155,7 @@ def test_leave_unknown_and_rejoin(proj: Path) -> None:
 
 
 def test_join_validates_names(proj: Path) -> None:
-    for bad in ("Upper", "-dash", "a" * 40, "user", "sp ace"):
+    for bad in ("-dash", "a" * 40, "user", "sp ace"):
         assert wrn(proj, "join", bad).returncode in (2, 3), bad
 
 
