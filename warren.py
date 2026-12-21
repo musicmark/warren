@@ -1655,6 +1655,10 @@ def _make_server(root: Path, port: int):
             # Host check defeats DNS rebinding (an attacker's name resolving to 127.0.0.1); the token defeats CSRF
             # and other local pages. Compare bytes: compare_digest raises on non-ASCII str.
             host = (self.headers.get("Host") or "").rsplit(":", 1)[0].lower()
+            origin = self.headers.get("Origin")  # browsers send it on cross-site POST/fetch: only our own page may call
+            port = self.server.server_address[1]
+            if origin is not None and origin.lower() not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+                return False
             return host in ("127.0.0.1", "localhost") and t is not None and \
                 secrets.compare_digest(t.encode("utf-8"), token.encode("utf-8"))
 

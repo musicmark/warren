@@ -263,6 +263,8 @@ def read(root: Path, *, agent: str | None = None, tool: str | None = None, n: in
                 r = json.loads(line)
             except ValueError:
                 continue
+            if not isinstance(r, dict):  # a hand-edited or corrupt line must not break the dashboard
+                continue
             who = str(r.get("agent", ""))
             if agent == "unknown":
                 if not (who in ("unknown", "_unknown", "") or who.endswith("?")):
@@ -413,20 +415,20 @@ def _summary(tool: str, raw: str, inp, files: list[str]) -> str:
     if tool == "shell":
         cmd = _command(inp)
         if cmd:
-            return redact(_clip(cmd))
+            return _clip(redact(cmd))
     if files:
         s = ", ".join(files[:5]) + (f" 외 {len(files) - 5}개" if len(files) > 5 else "")
         return _clip(s)
     if tool == "search" and isinstance(inp, dict):
         q = _get(inp, "pattern", "query", "glob", "Query", "SearchPath", "regex")
         if q:
-            return redact(_clip(f"{raw} {q}"))
+            return _clip(redact(f"{raw} {q}"))
     if isinstance(inp, dict) and inp:
         try:
             short = json.dumps(inp, ensure_ascii=False)
         except (TypeError, ValueError):
             short = str(inp)
-        return redact(_clip(f"{raw} {short}", 160))
+        return _clip(redact(f"{raw} {short}"), 160)
     return _clip(raw or tool)
 
 
@@ -602,6 +604,20 @@ def _target(kind: str, override: Path | None) -> Path:
     return Path(override) if override else Path(os.path.expanduser(SPEC[kind]["path"]))
 
 
+def _load_obj(path: Path, key: str | None = None) -> dict:
+    """Read a user's agent config as a JSON object, or refuse: never overwrite a file we could not parse."""
+    if not path.exists():
+        return {}
+    try:
+        s = json.loads(path.read_text(encoding="utf-8-sig") or "{}")
+    except (OSError, ValueError) as e:
+        raise W.AstError(f"{path}: not valid JSON ({e}); left untouched — fix or move it, then retry")
+    if not isinstance(s, dict) or (key is not None and not isinstance(s.get(key, {}), dict)):
+        raise W.AstError(f"{path}: unexpected layout (expected a JSON object{' with an object ' + repr(key) if key else ''}); "
+                         "left untouched")
+    return s
+
+
 def _save(path: Path, obj) -> None:
     if path.exists():
         shutil.copy2(path, path.with_name(path.name + ".bak-warren"))
@@ -614,7 +630,7 @@ def _ours(cmd) -> bool:
 
 def _install_claude_style(kind: str, path: Path, remove: bool) -> list[str]:
     spec = SPEC[kind]
-    s = W._read_json(path, {}) or {}
+    s = _load_obj(path, spec["key"])
     hooks = s if spec["key"] is None else s.setdefault(spec["key"], {})
     events = dict(spec["events"])
     if kind == "claude":  # Warren's own message delivery and debate gate ride on these too
@@ -648,7 +664,7 @@ def _install_claude_style(kind: str, path: Path, remove: bool) -> list[str]:
 
 
 def _install_agy(path: Path, remove: bool) -> list[str]:
-    s = W._read_json(path, {}) or {}
+    s = _load_obj(path, "warren")
     if remove:
         if "warren" in s:
             s.pop("warren")
@@ -668,7 +684,7 @@ def _install_agy(path: Path, remove: bool) -> list[str]:
 
 def _install_whole_file(kind: str, path: Path, remove: bool) -> list[str]:
     if remove:
-        if path.exists():
+        if path.exists() and f"--kind {kind}" in path.read_text(encoding="utf-8", errors="replace"):  # only our own file
             path.unlink()
             return [path.name]
         return []
@@ -689,7 +705,7 @@ def _install_whole_file(kind: str, path: Path, remove: bool) -> list[str]:
 
 def _install_event_lists(kind: str, path: Path, remove: bool) -> list[str]:
     """Cursor ({"version":1,"hooks":{ev:[{command}]}}) and old Windsurf ({"hooks":{ev:[{command,powershell}]}})."""
-    s = W._read_json(path, {}) or {}
+    s = _load_obj(path, "hooks")
     if kind == "cursor":
         s.setdefault("version", 1)
     hooks = s.setdefault("hooks", {})
@@ -1053,6 +1069,8 @@ class _Recent:
                     r = json.loads(line)
                 except ValueError:
                     continue
+                if not isinstance(r, dict):
+                    continue
                 agent = r.get("agent", "")
                 if r.get("source") not in ("hook", "shell") or not agent or agent.endswith("?") or agent == "unknown":
                     continue
@@ -1258,7 +1276,7 @@ def cmd_shell(root: Path | None, me: str | None, shell: str, file: Path | None, 
         script = str(file.resolve())
     agent = me or "unknown"
     akind = norm_kind((W._agents(root).get(agent) or {}).get("kind")) if root and me else ""
-    summary = "(명령 내용 숨김)" if quiet_log else redact(_clip(shown))
+    summary = "(명령 내용 숨김)" if quiet_log else _clip(redact(shown))
     rid = f"sh{os.getpid()}{int(time.time() * 1000) % 100000}"
     if root:
         append(root, {"ts": _ts(), "agent": agent, "kind": akind, "source": "shell", "phase": "pre", "tool": "shell",

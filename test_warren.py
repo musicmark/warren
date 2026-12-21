@@ -948,3 +948,82 @@ def test_windows_children_get_no_console_window(monkeypatch, tmp_path: Path) -> 
         assert flags & 0x08000000 and not flags & 0x00000008  # CREATE_NO_WINDOW, not DETACHED_PROCESS
     else:
         assert act.NO_WINDOW == {} and calls[0]["start_new_session"]
+
+
+# ── security (task #3) ────────────────────────────────────────────────────────
+
+def test_dashboard_security_headers_origin_and_host(proj: Path) -> None:
+    import http.client
+    import urllib.parse
+    srv = subprocess.Popen([sys.executable, str(SCRIPT), "serve", "--port", "0"], cwd=proj, env=CLEAN_ENV,
+                           stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    try:
+        url = srv.stdout.readline().split()[2]
+        base, token = url.split("/?t=")
+        port = int(base.rsplit(":", 1)[1])
+
+        def req(method: str, path: str, body: bytes | None = None, headers: dict | None = None):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request(method, path, body=body, headers=headers or {})
+            r = c.getresponse()
+            return r.status, dict(r.getheaders()), r.read().decode("utf-8", "replace")
+
+        st, h, page = req("GET", f"/?t={token}")
+        assert st == 200 and h["X-Content-Type-Options"] == "nosniff" and "frame-ancestors 'none'" in h["Content-Security-Policy"]
+        nonce = h["Content-Security-Policy"].split("'nonce-")[1].split("'")[0]
+        assert f'<script nonce="{nonce}">' in page and "<script>" not in page
+        assert req("GET", f"/api?t={token}", headers={"Host": "evil.example:80"})[0] == 403  # DNS rebinding
+        assert req("GET", "/api?t=%ED%95%9C")[0] == 403  # non-ASCII token: 403, not a crash
+        form = urllib.parse.urlencode({"t": token, "body": "csrf"}).encode()
+        ctype = {"Content-Type": "application/x-www-form-urlencoded"}
+        assert req("POST", "/say", form, {**ctype, "Origin": "https://evil.example"})[0] == 403
+        assert req("POST", "/say", form, {**ctype, "Origin": f"http://127.0.0.1:{port}"})[0] == 200
+        assert not any(m["body"] == "csrf" for m in box(proj, "claude")[:-1]) and box(proj, "claude")[-1]["body"] == "csrf"
+    finally:
+        srv.kill()
+
+
+def test_mcp_refuses_dangerous_commands_and_bad_input(proj: Path) -> None:
+    reqs = [[1, ["shell"]], [2, ["helper"]], [3, ["hook-install"]], [4, "status"],
+            [5, ["say", "--body", "as user"]], [6, ["send", "--from", "user", "--to", "claude", "--body", "x"]]]
+    lines = ["[1,2]", "not json"] + [json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call",
+                                                 "params": {"name": "warren", "arguments": {"args": a}}}) for i, a in reqs]
+    r = wrn(proj, "mcp", input_text="\n".join(lines) + "\n")
+    out = {o["id"]: o["result"] for o in map(json.loads, r.stdout.splitlines())}
+    assert sorted(out) == [1, 2, 3, 4, 5, 6] and all(v["isError"] for v in out.values())
+    assert not any(m["from"] == "user" for m in box(proj, "claude"))
+
+
+def test_option_like_git_refs_are_rejected(proj: Path) -> None:
+    r = wrn(proj, "review", "request", "--from", "claude", "--to", "gemini", "--commit=--output=x", "--body", "b")
+    assert r.returncode != 0 and "invalid --commit" in r.stdout + r.stderr
+
+
+def test_hook_install_never_clobbers_unparseable_or_foreign_files(tmp_path: Path) -> None:
+    settings = tmp_path / "settings.json"
+    original = '{\n  // a JSONC comment\n  "theme": "dark"\n}\n'
+    settings.write_text(original, encoding="utf-8")
+    r = wrn(tmp_path, "hook-install", "--settings", str(settings))
+    assert r.returncode != 0 and "untouched" in r.stdout + r.stderr and "Traceback" not in r.stderr
+    assert settings.read_text(encoding="utf-8") == original and not (tmp_path / "settings.json.bak-warren").exists()
+    settings.write_text('{"hooks": []}', encoding="utf-8")
+    assert wrn(tmp_path, "hook-install", "--settings", str(settings)).returncode != 0
+    bom = tmp_path / "bom.json"
+    bom.write_bytes(b'\xef\xbb\xbf{"theme": "auto"}')
+    assert wrn(tmp_path, "hook-install", "--settings", str(bom)).returncode == 0
+    assert json.loads(bom.read_text(encoding="utf-8"))["theme"] == "auto"
+    foreign = tmp_path / "mine.json"
+    foreign.write_text('{"not": "warren"}', encoding="utf-8")
+    assert wrn(tmp_path, "hook-install", "--kind", "kiro", "--remove", "--settings", str(foreign)).returncode == 0
+    assert foreign.exists()
+
+
+def test_redaction_happens_before_clipping() -> None:
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("warren_act_sec", SCRIPT.parent / "warren_activity.py")
+    act = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(act)
+    key = "sk-ant-api03-" + "Z" * 40
+    cmd = "x" * (act.SUMMARY_MAX - 12) + " " + key  # clipping first would keep "sk-ant-api" and miss the pattern
+    s = act._summary("shell", "Bash", {"command": cmd}, [])
+    assert "sk-ant" not in s
