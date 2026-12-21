@@ -21,8 +21,9 @@ CREATE_NO_WINDOW = 0x08000000
 DETACHED_PROCESS = 0x00000008
 MODULES = sorted(p for p in ROOT.glob("*.py") if p.name.startswith(("warren", "agent_social_tunnel")))
 SPAWNERS = {"run", "Popen", "call", "check_call", "check_output"}
-# Call sites that start a GUI program (no console to flash): (module, enclosing function).
-GUI_LAUNCHES = {("warren_app.py", "run_app")}
+# Call sites allowed to skip the flags, as (module, enclosing function). Keep this empty: even GUI programs may be
+# reached through a console shim (a .cmd on PATH), and CREATE_NO_WINDOW is harmless for real GUI executables.
+GUI_LAUNCHES: set = set()
 
 
 def _calls(tree: ast.AST):
@@ -89,7 +90,8 @@ def test_no_detached_process_flag(module: Path) -> None:
 
 def test_no_window_constant_matches_platform() -> None:
     from wrnlib import sibling, warren_module
-    for mod in (warren_module(), sibling("warren_activity"), sibling("warren_graph"), sibling("warren_helper")):
+    for mod in (warren_module(), sibling("warren_activity"), sibling("warren_graph"), sibling("warren_helper"),
+                sibling("warren_app")):
         nw = getattr(mod, "NO_WINDOW", None)
         assert nw is not None, mod.__name__
         assert nw == ({"creationflags": CREATE_NO_WINDOW} if os.name == "nt" else {}), mod.__name__
