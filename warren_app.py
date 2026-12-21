@@ -326,7 +326,7 @@ PAGE_TEMPLATE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><
 <script>try{const m=localStorage.getItem('warren.theme');if(m==='light'||m==='dark')document.documentElement.dataset.theme=m}catch(e){}</script>
 <style>
 :root{--bg:#f6f5f1;--panel:#fff;--side:#efede7;--fg:#22211f;--mut:#6f6c66;--line:#e2dfd7;--acc:#356b5a;--acc2:#e8f0ec;--onacc:#fff;
---ok:#2f7d4f;--warn:#9a6400;--bad:#b3362c;--info:#2f5fa3;--chip:#f1efe9;--me:#eaf1ee;--shadow:0 1px 2px rgba(0,0,0,.05);--r:10px;
+--ok:#2f7d4f;--warn:#9a6400;--bad:#b3362c;--info:#2f5fa3;--chip:#e9e6de;--me:#eaf1ee;--shadow:0 1px 2px rgba(0,0,0,.05);--r:10px;
 --mono:ui-monospace,"Cascadia Mono",SFMono-Regular,Menlo,Consolas,monospace}
 :root[data-theme=dark]{--bg:#161615;--panel:#1e1e1c;--side:#1a1a18;--fg:#ecebe7;--mut:#a29f96;--line:#2f2e2b;--acc:#7cc2a6;--acc2:#20302a;--onacc:#10201a;
 --ok:#6cc08a;--warn:#e0ad4d;--bad:#ee7b70;--info:#83aee8;--chip:#262624;--me:#1f2b26;--shadow:none}

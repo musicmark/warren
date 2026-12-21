@@ -933,6 +933,92 @@ def test_app_state_send_and_inbox(proj: Path) -> None:
         srv.kill()
 
 
+def _app_mod():
+    import importlib
+    sys.path.insert(0, str(SCRIPT.parent))
+    app = importlib.import_module("warren_app")
+    app.W = importlib.import_module("warren")
+    return app
+
+
+def test_app_page_text_tables_and_language(monkeypatch, tmp_path: Path) -> None:
+    import re
+    app = _app_mod()
+    en, ko = app.APP_TEXT["en"], app.APP_TEXT["ko"]
+    assert set(ko) <= set(en) and set(en) - set(ko) <= {"title"}, "en/ko UI tables must have the same keys"
+    page = app.page(lang="en")
+    used = set(re.findall(r"tr\('([\w.\-]+)'", page)) | set(re.findall(r"L\['([\w.\-]+)'\]", page))
+    used = {k for k in used if not k.endswith(".")}  # prefixes like tr('col.'+k) are completed at runtime
+    assert used and used <= set(en), sorted(used - set(en))
+    assert '"tab.chat": "Conversation"' in page and 'lang="en"' in page and app.PAGE == page
+    assert '"tab.chat": "대화"' in app.page(lang="ko") and 'lang="ko"' in app.page(lang="ko")
+    # offline: no CDN / external fetches (the only URL is the SVG namespace)
+    assert not [u for u in re.findall(r"https?://[^\s'\"<>)]+", page) if "www.w3.org" not in u]
+    # injected text can never close the <script>
+    monkeypatch.setitem(app.APP_TEXT["en"], "send", "</script><b>x")
+    assert "</script><b>x" not in app.page(lang="en")
+    # language resolution: env > config.json > Hangul PROTOCOL.md > en
+    monkeypatch.setattr(app.W, "lang", None, raising=False)
+    for v in ("WARREN_LANG", "AST_LANG"):
+        monkeypatch.delenv(v, raising=False)
+    assert app.ui_lang(tmp_path) == "en"
+    (tmp_path / "PROTOCOL.md").write_text("# 규칙", encoding="utf-8")
+    assert app.ui_lang(tmp_path) == "ko"
+    (tmp_path / "config.json").write_text('{"lang": "en"}', encoding="utf-8")
+    assert app.ui_lang(tmp_path) == "en"
+    monkeypatch.setenv("AST_LANG", "ko")
+    assert app.ui_lang(tmp_path) == "ko"
+    monkeypatch.setenv("WARREN_LANG", "en")
+    assert app.ui_lang(tmp_path) == "en"
+
+
+def test_app_page_script_parses() -> None:
+    import shutil
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    app = _app_mod()
+    for code in app.APP_TEXT:
+        page = app.page(lang=code)
+        for i, js in enumerate(page.split("<script>")[1:]):
+            r = subprocess.run([node, "--check", "-"], input=js.split("</script>")[0], capture_output=True, text=True,
+                               encoding="utf-8", timeout=30, check=False, **app.NO_WINDOW)
+            assert r.returncode == 0, (code, i, r.stderr)
+
+
+def test_app_window_no_console_and_private_profile(monkeypatch, tmp_path: Path) -> None:
+    app = _app_mod()
+    calls: list = []
+
+    class Srv:
+        def serve_forever(self):
+            pass
+
+        def shutdown(self):
+            pass
+
+    class Proc:
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(app.W, "_make_server", lambda root, port: (Srv(), "http://127.0.0.1:1/?t=x"))
+    monkeypatch.setattr(app, "_browser", lambda: "browser")
+    monkeypatch.setattr(app, "_profile_dir", lambda: tmp_path / "profile")
+    monkeypatch.setattr(app.subprocess, "Popen", lambda args, **kw: calls.append((args, kw)) or Proc())
+    assert app.run_app(tmp_path, 0) == 0
+    args, kw = calls[0]
+    assert args[1] == "--app=http://127.0.0.1:1/?t=x" and f"--user-data-dir={tmp_path / 'profile'}" in args
+    if os.name == "nt":
+        assert kw["creationflags"] & 0x08000000
+    install = Path(app.W.__file__).resolve().parent
+    monkeypatch.undo()
+    home = tmp_path / "home"
+    for v in ("LOCALAPPDATA", "XDG_CACHE_HOME", "HOME", "USERPROFILE"):
+        monkeypatch.setenv(v, str(home))
+    prof = _app_mod()._profile_dir()
+    assert prof.is_dir() and install not in prof.parents and prof.name.endswith("app-profile")
+
+
 def test_windows_children_get_no_console_window(monkeypatch, tmp_path: Path) -> None:
     """The watcher (and its git children) must not flash a cmd window on Windows."""
     import importlib
