@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from wrnlib import FORCE_SUBPROCESS, LEGACY_SCRIPT, SCRIPT, box, clean_env, sibling, wrn
+from wrnlib import FORCE_SUBPROCESS, LEGACY_SCRIPT, SCRIPT, box, clean_env, sibling, until, wrn
 
 
 def test_no_tunnel_and_unregistered_are_rejected(tmp_path: Path, proj: Path) -> None:
@@ -69,8 +69,7 @@ def test_say_and_floor_queue_one_speaker_at_a_time(proj: Path) -> None:
                                  cwd=proj, env=clean_env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  text=True, encoding="utf-8", errors="replace")
              for a in ("claude", "gemini", "codex")}
-    time.sleep(0.8)
-    queue = json.loads((proj / ".warren" / "floor.json").read_text(encoding="utf-8"))["queue"]
+    queue = until(lambda: len(q := json.loads((proj / ".warren" / "floor.json").read_text(encoding="utf-8"))["queue"]) == 3 and q)
     assert sorted(queue) == ["claude", "codex", "gemini"]
     head, second, third = queue
     assert procs[head].wait(timeout=5) == 0
@@ -193,8 +192,7 @@ def test_claude_hook_injects_mail_and_holds_stop_during_debate(proj: Path) -> No
     hook("PostToolUse")  # drain debate notices so the waiter keeps waiting
     w = subprocess.Popen([sys.executable, str(SCRIPT), "wait", "--for", "claude-2", "--timeout", "10"], cwd=proj, env=clean_env())
     try:
-        time.sleep(0.5)
-        assert hook("Stop") == ""  # agreed and listening → may end the turn
+        assert until(lambda: hook("Stop") == "")  # agreed and listening → may end the turn
     finally:
         w.kill()
 
@@ -372,8 +370,8 @@ def test_wait_flock_multi_waiter_and_sigkill(proj: Path) -> None:
     p1 = subprocess.Popen([sys.executable, str(SCRIPT), "wait", "--for", "gemini", "--timeout", "15"], cwd=proj, env=clean_env())
     p2 = subprocess.Popen([sys.executable, str(SCRIPT), "wait", "--for", "gemini", "--timeout", "15"], cwd=proj, env=clean_env())
     try:
-        time.sleep(0.5)
-        assert "waiting" in [l for l in wrn(proj, "agents").stdout.splitlines() if l.startswith("gemini")][0]
+        gemini_line = lambda: [l for l in wrn(proj, "agents").stdout.splitlines() if l.startswith("gemini")][0]
+        assert until(lambda: "waiting" in gemini_line())
         p1.kill()
         p1.wait(timeout=5)
         assert "waiting" in [l for l in wrn(proj, "agents").stdout.splitlines() if l.startswith("gemini")][0]

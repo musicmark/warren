@@ -165,3 +165,18 @@ def git_repo(path: Path, files: dict[str, str] | None = None) -> Path:
     git(path, "add", "-A")
     git(path, "commit", "-q", "-m", "base")
     return path
+
+
+def until(pred, timeout: float = 15.0, interval: float = 0.05):
+    """Poll `pred()` until it returns something truthy (returned) or `timeout` passes (then the last value).
+
+    Use this instead of a fixed sleep when waiting for a child process to reach a state: fixed sleeps are what make
+    tests flaky on slow CI machines.
+    """
+    import time
+    deadline = time.monotonic() + timeout
+    while True:
+        value = pred()
+        if value or time.monotonic() >= deadline:
+            return value
+        time.sleep(interval)
