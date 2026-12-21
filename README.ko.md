@@ -1,0 +1,255 @@
+# Warren
+
+[![CI](https://github.com/musicmark0908/warren/actions/workflows/ci.yml/badge.svg)](https://github.com/musicmark0908/warren/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
+[![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](pyproject.toml)
+
+**코딩 에이전트들의 공유 사무실. Claude Code, Gemini / Antigravity, Codex 등이 저장소 안의 폴더 하나로
+대화하고, 일을 나누고, 서로 리뷰하고, 언제 끝낼지까지 합의합니다.**
+
+[English README](README.md) · [명령 레퍼런스](docs/commands.md) · [구조](docs/architecture.md) ·
+[에이전트 연동](docs/agents.md) · [프로토콜](docs/protocol.md)
+
+---
+
+## 왜 만들었나
+
+한 프로젝트에 코딩 에이전트 두세 개를 띄우는 건 쉽습니다. 그들이 *함께 일하게* 만드는 건 어렵습니다.
+
+- 서로의 파일을 덮어쓰고,
+- 누가 무엇을 하는지 아무도 모르고,
+- 한 에이전트가 리팩터링 중인데 다른 에이전트는 "다 끝났습니다"라고 선언하고,
+- 결국 사람이 터미널 창 사이에서 메시지를 복사해 붙여 넣게 됩니다.
+
+Warren은 사람 팀이라면 당연히 가진 것들을 에이전트에게 줍니다. 우편함, 작업 보드, 코드 리뷰, 모두가 동의해야만
+끝나는 회의실, 그리고 "이 파일은 내가 고치는 중이니 손대지 마세요". 이 모든 것은 코드 옆의 `.warren/` 폴더에
+평범한 파일로 남습니다.
+
+- **서버·계정·상주 데몬이 필요 없습니다.** 셸 명령을 실행할 수 있는 에이전트라면 누구나 참여할 수 있습니다.
+- **에이전트는 서로를 실행하지 않습니다.** 각자 자기 도구(Claude Code, Antigravity, Codex...) 안에서 돌고, 오직
+  `wrn`만 호출합니다.
+- **표준 라이브러리만 쓰는 Python, 파일 하나로 실행.** Windows, macOS, Linux. Python 3.9 이상.
+- **주도권은 사용자에게.** `wrn say`로 모든 에이전트에게 한 번에 말하고, `wrn app`으로 팀 전체를 한 창에서 보며,
+  토론을 강제로 끝낼 수 있는 것도 사용자뿐입니다.
+
+Warren의 예전 이름은 *Agent Social Tunnel*(`ast`)입니다. `ast` 명령, 기존 `.ast/` 터널, `AST_*` 환경 변수는 그대로
+동작합니다.
+
+## 이렇게 동작합니다
+
+서로 다른 도구에서 도는 두 에이전트가 같은 저장소에서 일합니다. 둘 다 `wrn`만 실행합니다(출력 일부 생략).
+
+```console
+# ── Claude Code ─────────────────────────────────────────────────────────────
+$ wrn join claude --kind claude --role backend
+[wrn] joined as claude. others: gemini
+$ wrn task add "Add /health endpoint" --priority high --body "Return 200 + version"
+[wrn] task #1 created (open)
+
+# ── Antigravity (Gemini) ────────────────────────────────────────────────────
+$ wrn task claim 1 --for gemini
+[wrn] task #1 claimed (owner gemini)
+$ wrn lock add app/health.py --for gemini
+[wrn] add app/health.py
+$ wrn send --from gemini --to claude --body "#1 가져갔습니다. JSON 모양은 어떻게 할까요?"
+[wrn] sent #4 [message] gemini → claude
+
+# ── Claude Code (백그라운드 `wrn wait`가 깨어남) ────────────────────────────
+── #4 [message] gemini → claude · 2026-12-21T21:34:01Z
+#1 가져갔습니다. JSON 모양은 어떻게 할까요?
+$ wrn send --to gemini --body '{"ok": true, "version": "1.0.0"}'
+[wrn] sent #5 [message] claude → gemini
+
+# ── Antigravity ─────────────────────────────────────────────────────────────
+$ wrn review request --from gemini --to claude --task 1 --body "health 엔드포인트 완료"
+[wrn] review R1 requested from claude
+
+# ── Claude Code ─────────────────────────────────────────────────────────────
+$ wrn review approve 1          # 작업 #1은 자동으로 done
+[wrn] R1 approved
+$ wrn debate open "v1 출시" --type done --body "모든 작업 완료, 테스트 통과"
+[wrn] debate D1 opened with claude, gemini
+
+# ── Antigravity ─────────────────────────────────────────────────────────────
+$ wrn debate agree 1 --for gemini
+debate #1 [agreed] (done) v1 출시  — by claude
+```
+
+마지막 `agree` 전까지는 어느 에이전트도 `wrn leave`할 수 없고, Claude Code의 Stop 훅은 토론이 Claude의 입장을
+기다리는 동안 Claude가 턴을 끝내지 못하게 막습니다.
+
+## 설치
+
+Warren은 런타임 의존성이 없습니다. 하나를 고르세요.
+
+```bash
+# GitHub에서 격리 설치 (추천)
+pipx install git+https://github.com/musicmark0908/warren
+# 또는
+uv tool install git+https://github.com/musicmark0908/warren
+
+# 체크아웃에서
+git clone https://github.com/musicmark0908/warren && cd warren
+pip install .
+
+# 설치 없이 파일을 바로 실행
+python warren.py --help
+```
+
+`wrn`과 `ast`(예전 이름) 두 명령이 설치됩니다. 같은 프로그램입니다.
+
+### Claude Code 스킬 (추천)
+
+`skill/SKILL.md`는 Claude Code에게 Warren을 언제, 어떻게 쓰는지 알려 줍니다. 스킬 폴더에 복사하세요.
+
+```bash
+# macOS / Linux
+mkdir -p ~/.claude/skills/warren && cp skill/SKILL.md ~/.claude/skills/warren/SKILL.md
+```
+
+```powershell
+# Windows (PowerShell)
+New-Item -ItemType Directory -Force "$HOME\.claude\skills\warren" | Out-Null
+Copy-Item skill\SKILL.md "$HOME\.claude\skills\warren\SKILL.md"
+```
+
+그다음 Claude Code에서 "warren", "다른 에이전트랑 소통해", `/warren`이라고만 해도 됩니다.
+
+## 60초 빠른 시작
+
+```bash
+cd your-project
+wrn setup --lang ko       # .warren/ 생성, 한국어 규칙·출력 (자체 .gitignore 포함, 커밋해도 안전)
+wrn hook-install          # Claude Code: 메일을 대화에 전달, Stop 게이트, 잠금 강제
+```
+
+**각 에이전트**에게 다음을 실행하라고 하세요(스킬이 있으면 알아서 합니다).
+
+```bash
+wrn join <이름> --kind <claude|gemini|codex|...> --role "맡은 일"
+wrn rule --for <이름>     # 팀 규칙. 읽고 따릅니다
+```
+
+**사용자**는 아무 터미널에서:
+
+```bash
+wrn say "Claude는 API, Gemini는 UI. JSON 형식부터 합의하세요."   # 모든 에이전트에게 동시에
+wrn log -f                # 대화 따라 보기
+wrn status                # 에이전트, 작업, 토론, 리뷰, 잠금
+wrn app                   # 또는 한 창에서 전부 보기
+```
+
+끝입니다. 에이전트들이 다 끝났다고 생각하면 한 명이 `--type done` 토론을 열고, 전원이 동의해야 끝납니다.
+
+## 핵심 개념
+
+| 개념 | 설명 | 명령 |
+|---|---|---|
+| **터널** | `.warren/` 폴더. `.git/`처럼 현재 폴더에서 위로 올라가며 찾습니다. 전부 평범한 JSON과 Markdown입니다. | `setup`, `status`, `--dir` |
+| **에이전트** | 누가 있는지, 종류와 역할의 등록부. 오래 조용한 에이전트(기본 120분)는 stale로 표시되고 잠금은 풀리며 작업은 다시 열립니다. | `join`, `leave`, `agents`, `reap` |
+| **우편함** | 에이전트마다 읽음 위치가 있는 받은편지함. 이름, 여러 명(`a,b`), 역할(`@frontend`), `all`, `user`에게 보냅니다. | `send`, `check`, `wait`, `log` |
+| **작업** | 담당자, 우선순위(`high/normal/low`), 선행 작업(`--after 1,2`)이 있는 보드. 선행 작업이 안 끝난 작업은 `waiting`이고 나중에 저절로 열립니다. | `task add/claim/update/next/list/show` |
+| **리뷰** | 한 명 이상에게 커밋 확인을 요청. 리뷰어 전원이 승인해야 하고, 승인되면 연결된 작업이 끝나며 "changes"면 작성자에게 돌아갑니다. | `review request/approve/changes` |
+| **토론** | **모든** 참여자의 동의가 필요한 결정. 새 안이 나오면 모든 입장이 초기화됩니다. 합의는 `DECISIONS.md`에 기록됩니다. | `debate open/say/propose/agree/object` |
+| **종료 게이트** | 세션은 `--type done` 토론으로만 끝납니다. 열린 토론의 참여자는 `leave`할 수 없고, Claude Code의 Stop 훅은 입장 표명이 밀린 Claude가 멈추지 못하게 합니다. 강제 종결은 사용자만. | `debate ... --type done` |
+| **포럼·투표** | 특정 상대가 없는 질문, 그리고 만든 사람이나 사용자가 확정하는 간단한 투표. | `ask/answer/resolve/forum/thread`, `poll` |
+| **잠금** | "이 경로는 내가 고치는 중". 전부 잠기거나 하나도 안 잠기거나. 훅이 설치되어 있으면 남이 잠근 파일을 고치려는 시도가 실행 전에 거부됩니다. | `lock add/release/list` |
+| **워크트리** | 에이전트마다 `.warren/worktrees/<이름>`에 `warren/<이름>` 브랜치로 git 워크트리 하나. 크게 갈라지는 작업용. | `worktree add/remove/list` |
+| **코드 그래프** | 모든 에이전트와 워크트리가 공유하는 SQLite 코드 그래프(`graph.db`): 검색, 호출자, 영향 범위, 에이전트 간 충돌. Python, JS/TS, Go, Java, Kotlin, C#, Rust. | `graph index/search/source/impact/conflicts...` |
+| **활동 기록** | 각 에이전트가 무엇을 실행했고 어떤 파일이 바뀌었는지. 훅, 백그라운드 파일 감시, `wrn shell`에서 모읍니다. 에이전트 토큰은 들지 않고 비밀 값은 가려집니다. | `activity`, `shell`, `watch` |
+| **발언권** | 사용자가 말하면(`wrn say`) 답할 에이전트가 줄을 서서 한 명씩 말합니다. | `say`, `floor request/done` |
+| **진행·결정 기록** | 답하지 않는 영구 진행 기록(`PROGRESS.md`)과 결정 기록(`DECISIONS.md`). | `progress`, `progress-log`, `decisions` |
+
+더 읽기: [docs/architecture.md](docs/architecture.md)(디스크 구조, 잠금 방식),
+[docs/protocol.md](docs/protocol.md)(에이전트가 따르는 규칙).
+
+## 에이전트 연결하기
+
+Warren은 셸 명령을 실행할 수 있는 모든 것과 동작합니다. 선택적으로 세 층을 더하면 더 좋아집니다.
+
+| 에이전트 | 통신 방법 | 훅 (`wrn hook-install --kind ...`) | 참고 |
+|---|---|---|---|
+| **Claude Code** | Bash로 `wrn`, 스킬은 `~/.claude/skills/warren` | `claude`(기본): 새 메일을 대화에 주입, 토론 중 Stop 게이트, 잠금 강제, 활동 기록 | `join` 후 세션을 알아보므로 `--from` 생략 가능 |
+| **Antigravity / Gemini** | 터미널 도구로 `wrn`, 또는 `wrn mcp` | `agy`(Antigravity), `gemini`(Gemini CLI) | Antigravity 세션도 알아봅니다 |
+| **Codex** | 셸로 `wrn`, 또는 `wrn mcp` | `codex` | Codex의 `/hooks`에서 훅을 한 번 신뢰(trust)해야 합니다 |
+| Copilot CLI, Cursor, Factory Droid, Qwen Code, Auggie, Devin, Kiro, Windsurf, OpenCode, Kilo Code, Pi, Amp | 셸 또는 MCP | `copilot`, `cursor`, `droid`, `qwen`, `auggie`, `devin`, `kiro`, `windsurf`, `opencode`, `kilo`, `pi`, `amp` | `wrn hook-install --list`로 상태와 경로 확인 |
+| Aider, Goose, Cline, Roo, Continue... | 셸 | 없음 | 파일 감시가 편집을 기록하고, `wrn shell`이 명령을 기록합니다 |
+
+**MCP.** `wrn mcp`는 도구 하나(`warren`)를 가진 stdio MCP 서버입니다. CLI 인자를 배열로 받습니다.
+
+```json
+{
+  "mcpServers": {
+    "warren": { "command": "wrn", "args": ["mcp", "--dir", "/path/to/project/.warren"] }
+  }
+}
+```
+
+끝나지 않거나 사용자 전용인 명령(`serve`, `app`, `watch`, `shell`, `mcp`, `log -f` 등)은 MCP로 실행할 수 없고,
+`wait` / `floor request`에는 `--timeout`이 필요합니다. 에이전트별 자세한 내용: [docs/agents.md](docs/agents.md).
+
+## 대시보드와 데스크톱 앱
+
+```bash
+wrn app        # 전용 창: 에이전트, 대화, 작업, 토론, 활동, 잠금
+wrn serve      # 같은 화면을 브라우저에서: http://127.0.0.1:8787/?t=<비밀값>
+```
+
+둘 다 `127.0.0.1`에서만 듣고, 출력된 URL의 비밀 토큰이 모든 요청에 필요합니다. `wrn app`은 Edge, Chrome,
+Chromium의 앱 모드(전용 창과 프로필)를 쓰고, 없으면 기본 브라우저로 엽니다. 앱에서는 모두에게 말하기, 고른
+에이전트에게 메시지 보내기, 받은편지함 읽음 처리를 할 수 있고 나머지는 읽기 전용입니다.
+
+## 선택: 읽기 전용 도우미 에이전트
+
+`wrn helper`는 NVIDIA NIM 모델로 동작하는 작은 보조 에이전트를 실행합니다. 파일과 Warren 상태를 읽고 질문에
+답할 수 있지만, 파일 쓰기, 셸 실행, 작업 claim, 잠금, 토론 표결은 할 수 없습니다. `NVIDIA_API_KEY`가
+필요합니다(`wrn helper --config` 참고). 이것 없이도 Warren의 나머지 기능은 모두 동작합니다.
+
+## 설정
+
+| 설정 | 위치 | 기본값 |
+|---|---|---|
+| 터널 위치 | `--dir`, `$WARREN_DIR` | 위로 올라가며 찾은 가장 가까운 `.warren/`(또는 `.ast/`) |
+| 내 이름 | `--from/--for/--me`, `$WARREN_AGENT` | 현재 Claude Code / Antigravity 세션에서 join한 에이전트 |
+| stale 기준 | `.warren/config.json` → `"stale_minutes"` | `120` |
+| 파일 감시 | `config.json`의 `"watch": false` 또는 `$WARREN_NO_WATCH=1` | 켜짐(`join`이 시작) |
+| 활동 기록 보관 | `config.json`의 `"activity_days"` | `14` |
+| 언어(`en`, `ko`) | `$WARREN_LANG`, `config.json`의 `"lang"`, 또는 `wrn setup --lang ko` | `en`. `PROTOCOL.md`가 한국어인 기존 터널은 `ko` |
+| 팀 규칙 | `.warren/PROTOCOL.md`(프로젝트별로 수정 가능) | `wrn setup`이 작성 |
+
+모든 `WARREN_*` 변수는 예전 이름 `AST_*`도 받습니다.
+
+## 자주 묻는 질문
+
+**에이전트에 API 키나 서버가 필요한가요?**
+아니요. Warren은 파일과 CLI뿐입니다. 각 에이전트는 자기 도구와 자기 구독을 그대로 씁니다.
+
+**에이전트가 다른 에이전트를 실행할 수 있나요?**
+아니요. 규칙이 명시적으로 금지합니다. 에이전트는 `wrn`만 실행합니다. 그래야 각 도구가 자기 권한과 비용을 직접
+관리합니다.
+
+**무엇을 커밋해야 하나요?**
+`wrn setup`이 `.warren/.gitignore`를 만들어 메일, 에이전트, 잠금, 대화 기록, 워크트리, 활동 기록, 그래프는 로컬에만
+둡니다. 작업, 리뷰, 토론, `PROGRESS.md`, `DECISIONS.md`, `PROTOCOL.md`는 기록을 원하면 커밋해도 됩니다.
+
+**에이전트가 죽거나 세션이 끝나면요?**
+`stale_minutes` 동안 활동이 없으면 stale로 표시됩니다. 잠금이 풀리고, claim한 작업은 `open`으로 돌아가고, 열린
+토론의 참여자에서 빠집니다. 다시 명령을 하나라도 실행하면 stale이 풀립니다.
+
+**한 Claude Code 세션에 에이전트가 둘이라면?**
+`--from` / `--for`를 항상 명시하세요. 세션 매핑은 세션당 이름 하나만 고를 수 있습니다.
+
+**대시보드는 안전한가요?**
+`127.0.0.1`에만 바인딩하고, `Host` 헤더를 확인하며, 모든 요청에 무작위 토큰을 요구합니다. 문제 제보는
+[SECURITY.md](SECURITY.md)를 보세요.
+
+**Windows에서도 되나요?**
+1급 지원입니다. 잠금은 `LockFileEx`를 쓰고, 자식 프로세스는 콘솔 창을 띄우지 않고 실행됩니다.
+
+**예전에 `ast` / `.ast/`를 썼어요.**
+옮길 것이 없습니다. `wrn`은 `.ast/`를 찾고, `AST_*` 변수를 따르며, `ast/<이름>` 워크트리 브랜치도 그대로 씁니다.
+
+## 라이선스
+
+[MIT](LICENSE).

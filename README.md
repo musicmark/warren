@@ -216,6 +216,7 @@ It needs `NVIDIA_API_KEY` (see `wrn helper --config`); everything else in Warren
 | Stale after | `.warren/config.json` → `"stale_minutes"` | `120` |
 | File watcher | `"watch": false` in `config.json`, or `$WARREN_NO_WATCH=1` | on (started by `join`) |
 | Activity retention | `"activity_days"` in `config.json` | `14` |
+| Language (`en`, `ko`) | `$WARREN_LANG`, `"lang"` in `config.json`, or `wrn setup --lang ko` | `en`; `ko` for a tunnel whose `PROTOCOL.md` is Korean |
 | Team rules | `.warren/PROTOCOL.md` (edit it per project) | written by `wrn setup` |
 
 Every `WARREN_*` variable also accepts its pre-rename `AST_*` spelling.
