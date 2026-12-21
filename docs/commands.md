@@ -61,87 +61,102 @@ agent names). Exit codes used across commands:
 - [`wrn shell`](#wrn-shell)
 - [`wrn serve`](#wrn-serve)
 - [`wrn app`](#wrn-app)
+- [`wrn doctor`](#wrn-doctor)
+- [`wrn version`](#wrn-version)
+- [`wrn completion`](#wrn-completion)
 - [`wrn mcp`](#wrn-mcp)
 - [`wrn helper`](#wrn-helper)
 
 ## `wrn`
 
 ```text
-usage: wrn [-h] [--dir DIR]
-           {setup,rule,join,leave,agents,status,log,reap,decisions,send,check,wait,say,floor,task,review,ask,answer,resolve,forum,thread,poll,debate,lock,worktree,graph,progress,progress-log,hook,hook-install,activity,watch,shell,serve,app,mcp,helper} ...
+usage: wrn [-h] [--dir DIR] [-V] <command> ...
 
-Warren — multi-agent collaboration over local files.
+Warren: coding agents and their user collaborate through a local .warren/ folder.
 
 positional arguments:
-  {setup,rule,join,leave,agents,status,log,reap,decisions,send,check,wait,say,floor,task,review,ask,answer,resolve,forum,thread,poll,debate,lock,worktree,graph,progress,progress-log,hook,hook-install,activity,watch,shell,serve,app,mcp,helper}
-    setup               create .warren/ in DIR (default cwd)
-    rule                print the rules for an agent
-    join                register an agent
-    leave               unregister; releases locks, reopens claimed tasks (blocked while in an
-                        open debate)
-    agents              list registered agents
-    status              dashboard: agents, debates, tasks, reviews, questions, polls, floor, locks
-    log                 show the conversation transcript
-    reap                mark silent agents stale and free what they hold
-    decisions           show DECISIONS.md
-    send                message one, several (a,b), @role, all, or user
-    check               instantly print & ack unread mail without blocking (exit 0 even if empty)
-    wait                block until unread mail arrives, print it, mark read
-    say                 (user) message ALL agents at once and reset the floor
-    floor               speaking queue after a user message
-    task                shared task board
-    review              ask other agents to review a change
-    ask                 post a question to the forum
-    answer              answer a forum question
-    resolve             mark a question resolved
-    forum               list questions
-    thread              show a question with answers
-    poll                quick votes; creator or user decides
-    debate              decisions that need EVERY participant to agree (e.g. ending the session)
-    lock                claim files before editing
-    worktree            per-agent git worktree in .warren/worktrees/<name> on branch warren/<name>
-    graph               shared code graph: symbols, callers, impact, cross-agent conflicts
-                        (.warren/graph.db)
-    progress            append a permanent progress report (never answered)
-    progress-log        read progress reports
-    hook                (agent hook) record tool calls, block edits of files others locked;
-                        Claude: also mail / Stop gate
-    hook-install        add the wrn hook to an agent (default Claude Code); --list shows all 16
-    activity            what each agent ran and changed (hooks, file watcher, wrn shell)
-    watch               background file watcher that records which files change (started by
-                        `join`)
-    shell               run a command read from stdin (no quoting problems) and record it
-    serve               local web dashboard (127.0.0.1, secret URL)
-    app                 open the Warren desktop app (agents, conversation, tasks, debates,
-                        activity) in its own window
-    mcp                 MCP stdio server exposing the `wrn` tool
-    helper              run a read-only LLM helper agent (OpenAI-compatible API, default NVIDIA
-                        NIM); the files and messages it reads are sent to that API
+  <command>      one of the commands below
 
 options:
-  -h, --help            show this help message and exit
-  --dir DIR             tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy
-                        .ast/) upward
+  -h, --help     show this help message and exit
+  --dir DIR      tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/)
+                 upward
+  -V, --version  show program's version number and exit
+
+Core commands:
+  setup         create .warren/ in DIR (default cwd)
+  join          register an agent
+  rule          print the rules for an agent
+  status        dashboard: agents, debates, tasks, reviews, questions, polls, floor, locks
+  send          message one, several (a,b), @role, all, or user
+  check         instantly print & ack unread mail without blocking (exit 0 even if empty)
+  wait          block until unread mail arrives, print it, mark read
+  task          shared task board
+  review        ask other agents to review a change
+  ask           post a question to the forum
+  answer        answer a forum question
+  resolve       mark a question resolved
+  forum         list questions
+  thread        show a question with answers
+  poll          quick votes; creator or user decides
+  debate        decisions that need EVERY participant to agree (e.g. ending the session)
+  lock          claim files before editing
+  worktree      per-agent git worktree in .warren/worktrees/<name> on branch warren/<name>
+  progress      append a permanent progress report (never answered)
+  progress-log  read progress reports
+  log           show the conversation transcript
+  decisions     show DECISIONS.md
+  say           (user) message ALL agents at once and reset the floor
+  floor         speaking queue after a user message
+  agents        list registered agents
+  leave         unregister; releases locks, reopens claimed tasks (blocked while in an open debate)
+  reap          mark silent agents stale and free what they hold
+  doctor        check Python, tunnel, registration, hooks, watcher, git, graph, stale agents, locks
+  version       print the Warren version
+
+Optional commands:
+  graph         shared code graph: symbols, callers, impact, cross-agent conflicts (.warren/graph.db)
+  activity      what each agent ran and changed (hooks, file watcher, wrn shell)
+  watch         background file watcher that records which files change (started by `join`)
+  shell         run a command read from stdin (no quoting problems) and record it
+  hook          (agent hook) record tool calls, block edits of files others locked; Claude: also mail / Stop gate
+  hook-install  add the wrn hook to an agent (default Claude Code); --list shows all 16
+  serve         local web dashboard (127.0.0.1, secret URL)
+  app           open the Warren desktop app (agents, conversation, tasks, debates, activity) in its own window
+  mcp           MCP stdio server exposing the `wrn` tool
+  helper        run a read-only LLM helper agent (OpenAI-compatible API, default NVIDIA NIM); the files and messages it reads are sent to that API
+  completion    print a shell completion script (bash, zsh, powershell)
+
+Run `wrn <command> --help` for details and examples. Start with: wrn setup, wrn join <name>, wrn rule.
 ```
 
 ## `wrn setup`
 
 ```text
-usage: wrn setup [-h] [--dir DIR] [target]
+usage: wrn setup [-h] [--dir DIR] [--lang {en,ko}] [target]
+
+Create a .warren/ tunnel in DIR (default: the current folder). Safe to re-run.
 
 positional arguments:
   target
 
 options:
-  -h, --help  show this help message and exit
-  --dir DIR   tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/)
-              upward
+  -h, --help      show this help message and exit
+  --dir DIR       tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/)
+                  upward
+  --lang {en,ko}  language of PROTOCOL.md and messages (default en; stored in .warren/config.json)
+
+examples:
+  wrn setup
+  wrn setup path/to/project
 ```
 
 ## `wrn rule`
 
 ```text
 usage: wrn rule [-h] [--dir DIR] [--from ME]
+
+Print the team rules (.warren/PROTOCOL.md) with your name filled in. Read them after joining.
 
 options:
   -h, --help            show this help message and exit
@@ -150,12 +165,19 @@ options:
   --from, --for, --me ME
                         your agent name (default $WARREN_AGENT or the agent that joined from this
                         Claude Code / Antigravity session)
+
+examples:
+  wrn rule --for claude1
 ```
 
 ## `wrn join`
 
 ```text
 usage: wrn join [-h] [--dir DIR] [--kind KIND] [--role ROLE] name
+
+Register an agent in this tunnel and start the file watcher. Names are lowercase a-z 0-9 _ - (mixed case is lowercased). Re-joining keeps your history.
+
+From a Claude Code / Antigravity session the FIRST agent to join becomes that session's default identity; later agents joined from the same session (subagents) must pass --from/--for.
 
 positional arguments:
   name
@@ -166,12 +188,18 @@ options:
                upward
   --kind KIND  claude, gemini, codex, ...
   --role ROLE  what this agent is responsible for
+
+examples:
+  wrn join claude1 --kind claude --role "backend"
+  wrn join gemini1 --kind gemini --role "review"
 ```
 
 ## `wrn leave`
 
 ```text
 usage: wrn leave [-h] [--dir DIR] [--from ME]
+
+Unregister: releases your locks and re-opens your claimed tasks. Blocked while you are in an open debate.
 
 options:
   -h, --help            show this help message and exit
@@ -180,6 +208,9 @@ options:
   --from, --for, --me ME
                         your agent name (default $WARREN_AGENT or the agent that joined from this
                         Claude Code / Antigravity session)
+
+examples:
+  wrn leave --for claude1
 ```
 
 ## `wrn agents`
@@ -187,10 +218,15 @@ options:
 ```text
 usage: wrn agents [-h] [--dir DIR]
 
+List registered agents with kind, role and last activity.
+
 options:
   -h, --help  show this help message and exit
   --dir DIR   tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/)
               upward
+
+examples:
+  wrn agents
 ```
 
 ## `wrn status`
@@ -198,11 +234,17 @@ options:
 ```text
 usage: wrn status [-h] [--dir DIR] [--reap]
 
+One-screen overview: agents, open debates, tasks, reviews, questions, polls, floor and locks.
+
 options:
   -h, --help  show this help message and exit
   --dir DIR   tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/)
               upward
   --reap      also reap stale agents before displaying status
+
+examples:
+  wrn status
+  wrn status --reap
 ```
 
 ## `wrn log`
@@ -210,12 +252,18 @@ options:
 ```text
 usage: wrn log [-h] [--dir DIR] [-n N] [-f]
 
+Show the conversation transcript (all messages).
+
 options:
   -h, --help    show this help message and exit
   --dir DIR     tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/)
                 upward
   -n N
   -f, --follow
+
+examples:
+  wrn log -n 20
+  wrn log -f
 ```
 
 ## `wrn reap`
@@ -223,11 +271,17 @@ options:
 ```text
 usage: wrn reap [-h] [--dir DIR] [--minutes MINUTES]
 
+Mark agents silent for longer than stale_minutes as stale and free what they hold.
+
 options:
   -h, --help         show this help message and exit
   --dir DIR          tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy
                      .ast/) upward
   --minutes MINUTES  default: config stale_minutes or 120
+
+examples:
+  wrn reap
+  wrn reap --minutes 30
 ```
 
 ## `wrn decisions`
@@ -235,11 +289,16 @@ options:
 ```text
 usage: wrn decisions [-h] [--dir DIR] [--tail TAIL]
 
+Show the agreed decisions (DECISIONS.md).
+
 options:
   -h, --help   show this help message and exit
   --dir DIR    tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/)
                upward
   --tail TAIL
+
+examples:
+  wrn decisions --tail 5
 ```
 
 ## `wrn send`
@@ -248,6 +307,8 @@ options:
 usage: wrn send [-h] [--dir DIR] [--from ME] --to TO
                 [--kind {message,wait-request,ping,pong,done,user,task,question,answer,review,poll,debate}]
                 [--ref REF] [--body BODY] [--file BODY_FILE]
+
+Send a message to one agent, several (a,b), everyone with a kind or role (@role), all, or the user.
 
 options:
   -h, --help            show this help message and exit
@@ -261,12 +322,19 @@ options:
   --ref REF             e.g. task#3, Q2, D1, #15
   --body BODY           text (reads stdin if omitted)
   --file BODY_FILE
+
+examples:
+  wrn send --from claude1 --to gemini1 --body "PR ready"
+  wrn send --from claude1 --to @review,user --ref task#3 --body "done"
+  echo long text | wrn send --from claude1 --to all
 ```
 
 ## `wrn check`
 
 ```text
 usage: wrn check [-h] [--dir DIR] [--from ME]
+
+Print and mark read your unread mail, without blocking. Exit 0 even when empty.
 
 options:
   -h, --help            show this help message and exit
@@ -275,6 +343,9 @@ options:
   --from, --for, --me ME
                         your agent name (default $WARREN_AGENT or the agent that joined from this
                         Claude Code / Antigravity session)
+
+examples:
+  wrn check --for claude1
 ```
 
 ## `wrn wait`
@@ -282,6 +353,8 @@ options:
 ```text
 usage: wrn wait [-h] [--dir DIR] [--from ME] [--timeout TIMEOUT] [--nowait] [--poll POLL]
                 [--watch WATCH] [--heartbeat-sec HEARTBEAT_SEC] [--rule2]
+
+Block until mail arrives, print it and mark it read. Exit 124 on --timeout.
 
 options:
   -h, --help            show this help message and exit
@@ -296,12 +369,19 @@ options:
   --watch WATCH         rule 2: the agent you are waiting on
   --heartbeat-sec HEARTBEAT_SEC
   --rule2               = --heartbeat-sec 1800
+
+examples:
+  wrn wait --for claude1
+  wrn wait --for claude1 --timeout 600
+  wrn wait --for claude1 --rule2 --watch gemini1
 ```
 
 ## `wrn say`
 
 ```text
 usage: wrn say [-h] [--dir DIR] [body]
+
+(user only) Message every agent at once and reset the speaking queue.
 
 positional arguments:
   body
@@ -310,12 +390,17 @@ options:
   -h, --help  show this help message and exit
   --dir DIR   tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/)
               upward
+
+examples:
+  wrn say "stop and summarise"
 ```
 
 ## `wrn floor`
 
 ```text
 usage: wrn floor [-h] [--dir DIR] [--from ME] [--timeout TIMEOUT] {request,done,show,reset}
+
+Speaking queue after a user message: request a turn, speak, then mark done.
 
 positional arguments:
   {request,done,show,reset}
@@ -328,12 +413,19 @@ options:
                         your agent name (default $WARREN_AGENT or the agent that joined from this
                         Claude Code / Antigravity session)
   --timeout TIMEOUT
+
+examples:
+  wrn floor request --for claude1
+  wrn floor done --for claude1
+  wrn floor show
 ```
 
 ## `wrn task`
 
 ```text
 usage: wrn task [-h] [--dir DIR] {add,list,show,next,claim,update} ...
+
+Shared task board with priorities and dependencies.
 
 positional arguments:
   {add,list,show,next,claim,update}
@@ -343,6 +435,13 @@ options:
   -h, --help            show this help message and exit
   --dir DIR             tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy
                         .ast/) upward
+
+examples:
+  wrn task add "Write tests" --from claude1 --priority high --after 2
+  wrn task next --for claude1
+  wrn task claim 3 --for claude1
+  wrn task update 3 --status done --note "abc123" --for claude1
+  wrn task list --status open
 ```
 
 ### `wrn task add`
@@ -402,6 +501,8 @@ options:
 ```text
 usage: wrn task next [-h] [--dir DIR] [--from ME]
 
+your current task, else the best open one
+
 options:
   -h, --help            show this help message and exit
   --dir DIR             tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy
@@ -454,6 +555,8 @@ options:
 ```text
 usage: wrn review [-h] [--dir DIR] {request,approve,changes,list,show} ...
 
+Ask other agents to review a change, then approve or request changes.
+
 positional arguments:
   {request,approve,changes,list,show}
 
@@ -461,6 +564,11 @@ options:
   -h, --help            show this help message and exit
   --dir DIR             tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy
                         .ast/) upward
+
+examples:
+  wrn review request --from claude1 --to gemini1 --commit abc123 --task 3 --body "please check"
+  wrn review approve 1 --from gemini1 --body "LGTM"
+  wrn review list --pending
 ```
 
 ### `wrn review request`
@@ -552,6 +660,8 @@ options:
 ```text
 usage: wrn ask [-h] [--dir DIR] [--from ME] [--body BODY] [--file BODY_FILE] [--to TO] title
 
+Post a question to the forum (Q&A everyone can answer).
+
 positional arguments:
   title
 
@@ -565,12 +675,17 @@ options:
   --body BODY           text (use '-' for stdin)
   --file BODY_FILE
   --to TO
+
+examples:
+  wrn ask "Which DB?" --from claude1 --body "pg or sqlite"
 ```
 
 ## `wrn answer`
 
 ```text
 usage: wrn answer [-h] [--dir DIR] [--from ME] [--body BODY] [--file BODY_FILE] id
+
+Answer a forum question.
 
 positional arguments:
   id
@@ -584,12 +699,17 @@ options:
                         Claude Code / Antigravity session)
   --body BODY           text (reads stdin if omitted)
   --file BODY_FILE
+
+examples:
+  wrn answer 2 --from gemini1 --body "sqlite: no server"
 ```
 
 ## `wrn resolve`
 
 ```text
 usage: wrn resolve [-h] [--dir DIR] [--from ME] [--accept ACCEPT] id
+
+Mark a question resolved (author or user), optionally accepting an answer.
 
 positional arguments:
   id
@@ -602,6 +722,9 @@ options:
                         your agent name (default $WARREN_AGENT or the agent that joined from this
                         Claude Code / Antigravity session)
   --accept ACCEPT
+
+examples:
+  wrn resolve 2 --from claude1 --accept 1
 ```
 
 ## `wrn forum`
@@ -609,17 +732,25 @@ options:
 ```text
 usage: wrn forum [-h] [--dir DIR] [--open]
 
+List forum questions.
+
 options:
   -h, --help  show this help message and exit
   --dir DIR   tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/)
               upward
   --open
+
+examples:
+  wrn forum
+  wrn forum --open
 ```
 
 ## `wrn thread`
 
 ```text
 usage: wrn thread [-h] [--dir DIR] id
+
+Show a question with all its answers.
 
 positional arguments:
   id
@@ -628,12 +759,17 @@ options:
   -h, --help  show this help message and exit
   --dir DIR   tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/)
               upward
+
+examples:
+  wrn thread 2
 ```
 
 ## `wrn poll`
 
 ```text
 usage: wrn poll [-h] [--dir DIR] {create,vote,decide,list,show} ...
+
+Quick votes; the creator or the user decides.
 
 positional arguments:
   {create,vote,decide,list,show}
@@ -642,6 +778,11 @@ options:
   -h, --help            show this help message and exit
   --dir DIR             tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy
                         .ast/) upward
+
+examples:
+  wrn poll create "Name?" --options a,b,c --from claude1
+  wrn poll vote 1 b --from gemini1
+  wrn poll decide 1 --from claude1
 ```
 
 ### `wrn poll create`
@@ -729,6 +870,8 @@ options:
 ```text
 usage: wrn debate [-h] [--dir DIR] {open,say,propose,agree,object,close,list,show} ...
 
+Decisions that need EVERY participant to agree (e.g. ending the session). Agreement is recorded in DECISIONS.md.
+
 positional arguments:
   {open,say,propose,agree,object,close,list,show}
 
@@ -736,6 +879,12 @@ options:
   -h, --help            show this help message and exit
   --dir DIR             tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy
                         .ast/) upward
+
+examples:
+  wrn debate open "Use pg" --from claude1 --body "because..."
+  wrn debate agree 1 --from gemini1
+  wrn debate object 1 --from gemini1 --body "why not"
+  wrn debate show 1
 ```
 
 ### `wrn debate open`
@@ -888,6 +1037,8 @@ options:
 usage: wrn lock [-h] [--dir DIR] [--from ME] [--note NOTE] [--force]
                 {add,release,list} [paths ...]
 
+Claim files before editing them; the hook blocks other agents' edits of locked files.
+
 positional arguments:
   {add,release,list}
   paths
@@ -901,12 +1052,19 @@ options:
                         Claude Code / Antigravity session)
   --note NOTE
   --force               (user only) release someone else's lock
+
+examples:
+  wrn lock add src/app.py --for claude1
+  wrn lock release src/app.py --for claude1
+  wrn lock list
 ```
 
 ## `wrn worktree`
 
 ```text
 usage: wrn worktree [-h] [--dir DIR] [--from ME] [--base BASE] {add,remove,list}
+
+Give an agent its own git worktree in .warren/worktrees/<name>.
 
 positional arguments:
   {add,remove,list}
@@ -919,6 +1077,10 @@ options:
                         your agent name (default $WARREN_AGENT or the agent that joined from this
                         Claude Code / Antigravity session)
   --base BASE
+
+examples:
+  wrn worktree add --for claude1
+  wrn worktree list
 ```
 
 ## `wrn graph`
@@ -926,6 +1088,8 @@ options:
 ```text
 usage: wrn graph [-h] [--dir DIR]
                  {index,stats,search,callers,callees,impact,source,changes,conflicts} ...
+
+Shared code graph (.warren/graph.db): find symbols, callers, blast radius and cross-agent conflicts.
 
 positional arguments:
   {index,stats,search,callers,callees,impact,source,changes,conflicts}
@@ -943,12 +1107,20 @@ options:
   -h, --help            show this help message and exit
   --dir DIR             tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy
                         .ast/) upward
+
+examples:
+  wrn graph index
+  wrn graph search parse_*
+  wrn graph impact cmd_join
+  wrn graph conflicts --notify
 ```
 
 ### `wrn graph index`
 
 ```text
 usage: wrn graph index [-h] [--dir DIR] [--from ME] [--view VIEW]
+
+(re)build every view now: base + each agent worktree
 
 options:
   -h, --help            show this help message and exit
@@ -965,6 +1137,8 @@ options:
 ```text
 usage: wrn graph stats [-h] [--dir DIR] [--from ME] [--view VIEW]
 
+views, file and symbol counts
+
 options:
   -h, --help            show this help message and exit
   --dir DIR             tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy
@@ -979,6 +1153,8 @@ options:
 
 ```text
 usage: wrn graph search [-h] [--dir DIR] [--limit LIMIT] [--from ME] [--view VIEW] pattern
+
+find symbols by name (substring, * wildcard)
 
 positional arguments:
   pattern
@@ -999,6 +1175,8 @@ options:
 ```text
 usage: wrn graph callers [-h] [--dir DIR] [--from ME] [--view VIEW] target
 
+who calls / imports / extends it
+
 positional arguments:
   target                name, Class.method, path:qual, or a file path
 
@@ -1017,6 +1195,8 @@ options:
 ```text
 usage: wrn graph callees [-h] [--dir DIR] [--from ME] [--view VIEW] target
 
+what it calls, and where those are defined
+
 positional arguments:
   target                name, Class.method, path:qual, or a file path
 
@@ -1034,6 +1214,8 @@ options:
 
 ```text
 usage: wrn graph impact [-h] [--dir DIR] [--depth DEPTH] [--from ME] [--view VIEW] target
+
+transitive callers (blast radius), with locks and other agents' edits
 
 positional arguments:
   target                name, Class.method, path:qual, or a file path
@@ -1054,6 +1236,8 @@ options:
 ```text
 usage: wrn graph source [-h] [--dir DIR] [--max-lines MAX_LINES] [--from ME] [--view VIEW] target
 
+print just that symbol's code
+
 positional arguments:
   target                name, Class.method, path:qual, or a file path
 
@@ -1073,6 +1257,8 @@ options:
 ```text
 usage: wrn graph changes [-h] [--dir DIR] [--agent AGENT] [--from ME] [--view VIEW]
 
+symbols an agent's worktree changed vs base
+
 options:
   -h, --help            show this help message and exit
   --dir DIR             tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy
@@ -1088,6 +1274,8 @@ options:
 
 ```text
 usage: wrn graph conflicts [-h] [--dir DIR] [--notify] [--from ME] [--view VIEW]
+
+changes in one agent's worktree that another agent's work depends on
 
 options:
   -h, --help            show this help message and exit
@@ -1106,6 +1294,8 @@ options:
 usage: wrn progress [-h] [--dir DIR] [--from ME] [--task TASK] [--status STATUS] [--commit COMMIT]
                     [--body BODY] [--file BODY_FILE]
 
+Append a permanent progress report to PROGRESS.md (nobody needs to answer it).
+
 options:
   -h, --help            show this help message and exit
   --dir DIR             tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy
@@ -1118,12 +1308,17 @@ options:
   --commit COMMIT
   --body BODY           text (reads stdin if omitted)
   --file BODY_FILE
+
+examples:
+  wrn progress --from claude1 --task 3 --status in_progress --body "parser done"
 ```
 
 ## `wrn progress-log`
 
 ```text
 usage: wrn progress-log [-h] [--dir DIR] [--from SENDER] [--task TASK] [--tail TAIL]
+
+Read progress reports.
 
 options:
   -h, --help     show this help message and exit
@@ -1132,6 +1327,10 @@ options:
   --from SENDER
   --task TASK
   --tail TAIL
+
+examples:
+  wrn progress-log --tail 10
+  wrn progress-log --from claude1
 ```
 
 ## `wrn hook`
@@ -1139,18 +1338,25 @@ options:
 ```text
 usage: wrn hook [-h] [--dir DIR] [--kind KIND] [--event EVENT]
 
+Entry point that agent hooks call (reads the hook event on stdin). You normally never run it yourself.
+
 options:
   -h, --help     show this help message and exit
   --dir DIR      tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/)
                  upward
   --kind KIND    agent whose hook calls this (default claude); see `wrn hook-install --list`
   --event EVENT  pre or post: before or after the tool call (when the payload does not say)
+
+examples:
+  wrn hook-install            # sets it up for Claude Code
 ```
 
 ## `wrn hook-install`
 
 ```text
 usage: wrn hook-install [-h] [--dir DIR] [--kind KIND] [--settings SETTINGS] [--remove] [--list]
+
+Add Warren's hook to an agent (default Claude Code): tool-call log, lock guard, mail delivery.
 
 options:
   -h, --help           show this help message and exit
@@ -1161,6 +1367,12 @@ options:
   --settings SETTINGS  config file to edit instead of the agent's default
   --remove             take Warren's hook out again
   --list               show every supported agent, whether it is installed, and where
+
+examples:
+  wrn hook-install
+  wrn hook-install --kind codex
+  wrn hook-install --list
+  wrn hook-install --remove
 ```
 
 ## `wrn activity`
@@ -1169,6 +1381,8 @@ options:
 usage: wrn activity [-h] [--dir DIR] [--agent AGENT]
                     [--tool {shell,edit,write,read,search,mcp,other}] [-n N] [-f] [--json]
                     [--prune DAYS]
+
+What each agent ran and changed (hooks, file watcher, wrn shell).
 
 options:
   -h, --help            show this help message and exit
@@ -1180,12 +1394,19 @@ options:
   -f, --follow
   --json
   --prune DAYS          delete records older than DAYS and exit
+
+examples:
+  wrn activity
+  wrn activity -f --agent claude1
+  wrn activity --tool edit --json
 ```
 
 ## `wrn watch`
 
 ```text
 usage: wrn watch [-h] [--dir DIR] {start,stop,status,run}
+
+Background file watcher that records which files change (started by `wrn join`).
 
 positional arguments:
   {start,stop,status,run}
@@ -1194,6 +1415,10 @@ options:
   -h, --help            show this help message and exit
   --dir DIR             tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy
                         .ast/) upward
+
+examples:
+  wrn watch status
+  wrn watch stop
 ```
 
 ## `wrn shell`
@@ -1201,6 +1426,8 @@ options:
 ```text
 usage: wrn shell [-h] [--dir DIR] [--from ME] [--shell {auto,bash,sh,zsh,pwsh,powershell,cmd}]
                  [--file SCRIPT_FILE] [--cwd CWD] [--timeout TIMEOUT] [--quiet-log]
+
+Run a command read from stdin (no quoting problems) and record it in the activity log.
 
 options:
   -h, --help            show this help message and exit
@@ -1214,6 +1441,11 @@ options:
   --cwd CWD
   --timeout TIMEOUT     seconds; kills the whole process tree and exits 124
   --quiet-log           record that a command ran, not its text or output
+
+examples:
+  wrn shell <<'EOF'
+  git status
+  EOF
 ```
 
 ## `wrn serve`
@@ -1221,11 +1453,16 @@ options:
 ```text
 usage: wrn serve [-h] [--dir DIR] [--port PORT]
 
+Local web dashboard on 127.0.0.1 with a secret URL.
+
 options:
   -h, --help   show this help message and exit
   --dir DIR    tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/)
                upward
   --port PORT
+
+examples:
+  wrn serve --port 8787
 ```
 
 ## `wrn app`
@@ -1233,12 +1470,76 @@ options:
 ```text
 usage: wrn app [-h] [--dir DIR] [--port PORT] [--no-window]
 
+Open the Warren desktop app (agents, conversation, tasks, debates, activity) in its own window.
+
 options:
   -h, --help   show this help message and exit
   --dir DIR    tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/)
                upward
   --port PORT  default: any free port
   --no-window  just print the URL and serve until Ctrl+C
+
+examples:
+  wrn app
+  wrn app --no-window
+```
+
+## `wrn doctor`
+
+```text
+usage: wrn doctor [-h] [--dir DIR] [--from ME]
+
+Check that this machine and tunnel are healthy: Python, tunnel, your registration, hooks, watcher, git, code graph, stale agents and locks. Prints a fix for every problem; exit 1 if any check fails.
+
+options:
+  -h, --help            show this help message and exit
+  --dir DIR             tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy
+                        .ast/) upward
+  --from, --for, --me ME
+                        your agent name (default $WARREN_AGENT or the agent that joined from this
+                        Claude Code / Antigravity session)
+
+examples:
+  wrn doctor
+  wrn doctor --for claude1
+```
+
+## `wrn version`
+
+```text
+usage: wrn version [-h] [--dir DIR]
+
+Print the Warren version.
+
+options:
+  -h, --help  show this help message and exit
+  --dir DIR   tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/)
+              upward
+
+examples:
+  wrn version
+  wrn --version
+```
+
+## `wrn completion`
+
+```text
+usage: wrn completion [-h] [--dir DIR] {bash,zsh,powershell}
+
+Print a shell completion script.
+
+positional arguments:
+  {bash,zsh,powershell}
+
+options:
+  -h, --help            show this help message and exit
+  --dir DIR             tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy
+                        .ast/) upward
+
+examples:
+  wrn completion bash >> ~/.bashrc
+  wrn completion zsh >> ~/.zshrc
+  wrn completion powershell | Out-String | Invoke-Expression
 ```
 
 ## `wrn mcp`
@@ -1246,10 +1547,15 @@ options:
 ```text
 usage: wrn mcp [-h] [--dir DIR]
 
+MCP stdio server exposing a `wrn` tool to MCP clients.
+
 options:
   -h, --help  show this help message and exit
   --dir DIR   tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/)
               upward
+
+examples:
+  wrn mcp
 ```
 
 ## `wrn helper`
@@ -1258,6 +1564,8 @@ options:
 usage: wrn helper [-h] [--dir DIR] [--name NAME] [--model MODEL] [--base-url BASE_URL]
                   [--env-file ENV_FILE] [--role ROLE] [--reply-all] [--no-greet] [--test]
                   [--config] [--init]
+
+Run a read-only helper agent backed by an OpenAI-compatible API (NVIDIA NIM by default). It answers questions and reviews and never edits files; the files and messages it reads are sent to that API.
 
 options:
   -h, --help           show this help message and exit
@@ -1273,4 +1581,9 @@ options:
   --test               call the API once with a read-only tool, without joining
   --config             show where settings come from (never prints the key)
   --init               create a helper.env template in your user config folder
+
+examples:
+  wrn helper --init      # create a helper.env template
+  wrn helper --test
+  wrn helper --name nvidia
 ```
