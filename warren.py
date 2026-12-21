@@ -1685,7 +1685,7 @@ def _make_server(root: Path, port: int):
             if not self._ok_request(t):
                 return self._send(403, "forbidden")
             if u.path == "/":
-                return self._send(200, _app().PAGE, "text/html; charset=utf-8")
+                return self._send(200, _app().page(root), "text/html; charset=utf-8")
             if u.path == "/classic":
                 return self._send(200, _PAGE, "text/html; charset=utf-8")
             if u.path == "/api/state":
