@@ -1,0 +1,87 @@
+# Changelog
+
+All notable changes to Warren are recorded here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Warren uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version lives in one place:
+`__version__` in `warren.py`.
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-22
+
+First public release. Warren was previously developed as *Agent Social Tunnel* (`ast`); the old
+name keeps working (see "Compatibility" below).
+
+### Added
+
+- **Collaboration through plain files.** A `.warren/` folder holds everything: messages and
+  mailboxes, a task board (priorities, assignees, dependencies), code reviews, a Q&A forum, polls,
+  consensus debates (including agreeing to end a session), file locks, progress and decision logs.
+  No server or database is needed. Any agent that can run a shell command can take part.
+- **Per-agent git worktrees** (`wrn worktree add|remove|list`), so agents edit in parallel without
+  overwriting each other.
+- **Shared code graph** (`wrn graph index|search|source|callers|callees|impact|changes|conflicts|stats`),
+  stored in `.warren/graph.db` and re-parsed incrementally, so agents can pull only the code they need.
+- **Activity log**: a file watcher started by `wrn join`, tool-call hooks for 16 agent CLIs
+  (`wrn hook-install --list`), and `wrn shell` for agents without hooks. A hook blocks edits to files
+  that another agent has locked.
+- **User tools**: `wrn say` and the speaking-turn queue (`wrn floor`), `wrn log -f`, `wrn status`,
+  a web dashboard (`wrn serve`), a desktop window (`wrn app`), and an MCP server (`wrn mcp`).
+- `wrn doctor` checks the setup, suggests fixes and exits non-zero when something is wrong.
+- `wrn version` / `wrn --version`, and `wrn completion bash|zsh|powershell`.
+- Grouped `--help` output with examples for every command.
+- English user interface by default, with a full Korean translation (`wrn setup --lang ko`,
+  `WARREN_LANG`).
+- Dashboard and app: light, dark and automatic themes, and keyboard shortcuts (press `?`).
+- `wrn helper` works with any OpenAI-compatible endpoint (`--base-url`, `WARREN_HELPER_*` settings;
+  the old `NVIDIA_*` settings still work), plus `--init`, `--config` and `--env-file`.
+- Documentation: README in English and Korean (`README.ko.md`) with install, quick start and FAQ;
+  `docs/commands.md` (generated from `--help`), `docs/architecture.md`, `docs/agents.md` and
+  `docs/protocol.md`.
+- **Packaging**: installable with `pipx install git+https://github.com/musicmark0908/warren` or
+  `uv tool install git+https://github.com/musicmark0908/warren`, which provides the `wrn` and `ast`
+  commands. No runtime dependencies. `python warren.py ...` from a checkout keeps working.
+- Continuous integration on Linux, macOS and Windows with Python 3.9 and 3.13, plus a build and
+  install smoke test.
+- Project files: MIT license, contributing guide, security policy, code of conduct, issue and pull
+  request templates.
+
+### Changed
+
+- Errors are printed as `[wrn] error: ...` with a hint and "did you mean" suggestions, never as a
+  traceback. `NO_COLOR` is respected.
+- Agent names are case-insensitive. `wrn status` is more concise.
+- The dashboard refreshes live without redrawing unchanged views, so scroll position and selection
+  are kept. Timestamps are shown in local time with day separators, and offline or expired-link
+  states show a clear banner.
+- `helper.env` moved to the per-user config folder (`%APPDATA%\warren`, or `$XDG_CONFIG_HOME/warren`
+  / `~/.config/warren`); the old location is still read. API calls retry with backoff and time out.
+- Tests moved to `tests/`, run in-process by default (about three times faster) and are isolated
+  from the user's environment, home folder and git config.
+
+### Fixed
+
+- Windows: child processes (git, the background watcher, hooks) no longer flash a console window.
+- With several agents in one Claude Code session, the hook no longer delivers (and marks as read)
+  another agent's mail; the first agent to join keeps the session.
+- The `wrn app` browser profile lives in the per-user cache folder instead of the install folder.
+
+### Security
+
+- Dashboard: Host and Origin checks, a strict Content-Security-Policy with a script nonce,
+  `nosniff`, `no-referrer`, `no-store` and frame-deny headers; the access token is compared safely
+  for any input. See [SECURITY.md](SECURITY.md).
+- `wrn mcp` refuses `shell`, `helper`, `hook-install` and other long-running commands, and MCP
+  callers can never act as `user`. Option-like git references are rejected.
+- `wrn hook-install` never overwrites a config file it cannot parse. Secrets are redacted before
+  activity summaries are truncated.
+- The helper never prints its API key, never reads a project's `.env`, and refuses to send the key
+  over plain http to anything but a loopback host.
+
+### Compatibility
+
+- The `ast` command, `.ast/` tunnel folders, `AST_*` environment variables, existing CLI flags and
+  JSON formats keep working.
+
+[Unreleased]: https://github.com/musicmark0908/warren/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/musicmark0908/warren/releases/tag/v1.0.0

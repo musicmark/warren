@@ -5,3 +5,16 @@ __pycache__/
 helper.env
 *.env
 worktrees/
+app-profile/
+# build / test artefacts
+build/
+dist/
+*.egg-info/
+.eggs/
+.pytest_cache/
+.venv/
+venv/
+.coverage
+htmlcov/
+.DS_Store
+Thumbs.db
