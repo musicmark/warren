@@ -559,10 +559,9 @@ def parse_event(ev: dict, kind: str, event_arg: str | None) -> dict:
 
 def identify(root: Path, kind: str, session: str | None, cwd: str) -> str | None:
     agents = W._agents(root)
-    if session:
-        for n, a in agents.items():
-            if a and a.get("session") in (session, f"agy:{session}"):
-                return n
+    if session:  # first binding owns a shared session (see W._session_agents)
+        if hit := (W._session_agent(root, session) or W._session_agent(root, f"agy:{session}")):
+            return hit
     try:
         rel = Path(cwd).resolve().relative_to((root / "worktrees").resolve())
         if rel.parts and rel.parts[0] in agents:
@@ -1465,7 +1464,8 @@ def cmd_activity(root: Path, agent: str | None, tool: str | None, n: int, follow
     for r in recs:
         print(json.dumps(r, ensure_ascii=False) if as_json else fmt(r))
     if not recs and not follow:
-        print("[wrn] no activity yet (hooks: `wrn hook-install --list`, watcher: `wrn watch status`)")
+        print("[wrn] no activity yet (hooks: `wrn hook-install --list`, watcher: `wrn watch status`)",
+              file=sys.stderr if as_json else sys.stdout)  # --json output stays valid JSON lines
     if not follow:
         return 0
     seen = {json.dumps(r, sort_keys=True) for r in recs}

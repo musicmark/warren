@@ -124,6 +124,7 @@ TUNNEL = ".warren"
 LEGACY_TUNNELS = (".ast",)  # tunnels made before the rename keep working
 USER = "user"  # reserved name for the human
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+NAME_RULE = "names are 1-32 characters of a-z 0-9 _ - starting with a letter or digit (uppercase is lowercased)"
 KINDS = ("message", "wait-request", "ping", "pong", "done", "user", "task", "question", "answer", "review", "poll", "debate")
 TASK_STATUSES = ("open", "claimed", "blocked", "review", "done")  # + "waiting" (automatic, deps not done)
 PRIORITIES = {"high": 0, "normal": 1, "low": 2}
@@ -573,9 +574,10 @@ def _env(name: str) -> str | None:
 
 
 class AstError(Exception):
-    def __init__(self, msg: str, code: int = EXIT_USAGE) -> None:
+    def __init__(self, msg: str, code: int = EXIT_USAGE, hint: str | None = None) -> None:
         super().__init__(msg)
         self.code = code
+        self.hint = hint
 
 
 def now_iso() -> str:
@@ -773,22 +775,40 @@ def _guard_user_action(allow_agent_env: bool = False) -> None:
 
 def _require(root: Path, name: str | None, *, as_actor: bool = True) -> str:
     if not name:
-        raise AstError("who are you? pass --from/--for, set WARREN_AGENT, or `wrn join` from this session first")
+        raise AstError("who are you? no agent name given",
+                       hint="pass --from/--for <name>, set WARREN_AGENT, or `wrn join <name>` from this session first")
+    name = name.strip().lower()
     if name == USER:
         if as_actor:
             _guard_user_action()
         return name
     if not NAME_RE.match(name):
-        raise AstError(f"invalid agent name {name!r} (a-z 0-9 _ -, max 32)")
+        raise AstError(f"invalid agent name {name!r}", hint=NAME_RULE)
     if not (root / "agents" / f"{name}.json").exists():
-        raise AstError(f"{name} is not registered; run `wrn join {name}`")
+        known = list(_agents(root))
+        close = _did_you_mean(name, known)
+        raise AstError(f"{name} is not registered here",
+                       hint=f"did you mean {close!r}?" if close else f"run `wrn join {name}` (registered: {', '.join(known) or '-'})")
     return name
 
 
-def _session_agent(root: Path, session: str | None) -> str | None:
+def _session_agents(root: Path, session: str | None) -> list[str]:
+    """Agents that joined from this Claude Code / Antigravity session, first binding first.
+
+    Several agents may share one session (a lead and its subagents). The FIRST one to bind the
+    session owns it: it is the default identity and the only one the mail hook delivers to. Others
+    must name themselves (--from/--for or WARREN_AGENT); a later join never silently re-binds.
+    """
     if not session:
-        return None
-    return next((n for n, a in _agents(root).items() if a.get("session") == session), None)
+        return []
+    hits = [(a.get("session_at") or a.get("joined_at") or "", a.get("session_ts") or 0.0, n)
+            for n, a in _agents(root).items() if a and a.get("session") == session]
+    return [n for *_, n in sorted(hits)]
+
+
+def _session_agent(root: Path, session: str | None) -> str | None:
+    hits = _session_agents(root, session)
+    return hits[0] if hits else None
 
 
 def _touch(root: Path, name: str | None) -> None:
@@ -805,7 +825,7 @@ def _touch(root: Path, name: str | None) -> None:
 
 def cmd_join(root: Path, name: str, kind: str, role: str) -> int:
     if name == USER or not NAME_RE.match(name or ""):
-        raise AstError(f"invalid agent name {name!r} (a-z 0-9 _ -, max 32, not 'user')")
+        raise AstError(f"invalid agent name {name!r}", hint=NAME_RULE + ", and not 'user'")
     session = _current_session_id()
     p = root / "agents" / f"{name}.json"
     with _locked(root):
@@ -816,10 +836,14 @@ def cmd_join(root: Path, name: str, kind: str, role: str) -> int:
         a = a or {"name": name, "joined_at": now_iso()}
         a.update(kind=kind or a.get("kind", "agent"), role=role or a.get("role", ""), last_seen=now_iso())
         a.pop("stale", None)
-        if session:
-            a["session"] = session
+        owner = _session_agent(root, session)
+        if session and a.get("session") != session:
+            a.update(session=session, session_at=now_iso(), session_ts=time.time())
         _write_json(p, a)
         (root / "mail" / name).mkdir(parents=True, exist_ok=True)
+    if owner and owner != name:
+        print(f"[wrn] note: this session already speaks as {owner}; it stays the default here and only {owner}'s mail "
+              f"is shown by the hook. Act as {name} with --from/--for {name} (or WARREN_AGENT={name}).")
     others = [n for n in _agents(root) if n != name]
     if not rejoin:
         _notify(root, name, others, _t("join.notice", name=name, kind=a["kind"], role=a["role"] or "-"))
@@ -1838,33 +1862,56 @@ def cmd_progress_log(progress_file: Path, *, sender: str | None, task: str | Non
 
 # ── overview ──────────────────────────────────────────────────────────────────
 
+def _ago_short(ts: str | None) -> str:
+    try:
+        sec = (datetime.now(timezone.utc) - _parse_iso(ts or "")).total_seconds()
+    except (ValueError, TypeError):
+        return "-"
+    return f"{sec:.0f}s" if sec < 90 else f"{sec / 60:.0f}m" if sec < 5400 else f"{sec / 3600:.0f}h" if sec < 172800 else f"{sec / 86400:.0f}d"
+
+
 def cmd_status(root: Path, *, reap: bool = False) -> int:
+    """Concise overview: only sections with something in them, then one line of totals."""
     if reap:
         _reap(root)
     print(f"tunnel: {root}")
-    print("agents:")
-    cmd_agents(root)
+    agents = _agents(root)
+    live = sum(not a.get("stale") for a in agents.values())
+    print(_paint(f"agents: {live} live / {len(agents)}", "1"))
+    for n, a in agents.items():
+        unread = len(_unread(root, n))
+        flags = " ".join(x for x in ("STALE" if a.get("stale") else "", "waiting" if _is_waiting(root, n) else "",
+                                     "helper/ro" if a.get("kind") == "helper" else "") if x)
+        print(f"  {n:14s} {a.get('kind', ''):8s} {_ago_short(a.get('last_seen')):>4} ago"
+              f"{'  ' + str(unread) + ' unread' if unread else ''}{'  [' + flags + ']' if flags else ''}  {a.get('role', '')}"
+              .rstrip())
     debates = [d for d in _items(root, "debates") if d["status"] == "open"]
     print(f"open debates: {len(debates)}")
     for d in debates:
         print(f"  D{d['id']:<4} {d['type']:8s} {d['title']}  " + _t("debate.owed_status", names=", ".join(_owes(d)) or "-"))
     tasks = _items(root, "tasks")
-    print("tasks:  " + " · ".join(f"{s} {sum(t['status'] == s for t in tasks)}" for s in (*TASK_STATUSES, "waiting")))
-    for t in sorted((t for t in tasks if t["status"] != "done"), key=lambda t: (PRIORITIES[t.get("priority", "normal")], t["id"])):
-        print("  " + _task_line(t))
+    counts = {s: sum(t["status"] == s for t in tasks) for s in (*TASK_STATUSES, "waiting")}
+    if tasks:
+        print(_paint("tasks: " + " · ".join(f"{s} {n}" for s, n in counts.items() if n), "1"))
+        for t in sorted((t for t in tasks if t["status"] != "done"), key=lambda t: (PRIORITIES[t.get("priority", "normal")], t["id"])):
+            print("  " + _task_line(t))
     reviews = [r for r in _items(root, "reviews") if r["status"] == "pending"]
     if reviews:
         print("pending reviews: " + ", ".join(f"R{r['id']}({r['by']}→{','.join(r['reviewers'])})" for r in reviews))
     qs = [q for q in _items(root, "forum") if q["status"] == "open"]
-    print(f"open questions: {len(qs)}")
+    if qs:
+        print(f"open questions: {len(qs)}")
     for q in qs:
         print(f"  Q{q['id']:<4} {len(q['posts'])} answers  {q['title']}")
     polls = [p for p in _items(root, "polls") if p["status"] == "open"]
     if polls:
         print("open polls: " + ", ".join(f"P{p['id']} {p['title']} ({len(p['votes'])}/{len(p['voters'])})" for p in polls))
-    print("floor: " + (", ".join(_read_json(root / "floor.json", {"queue": []})["queue"]) or "-"))
-    print(f"locks: {len(_read_json(root / 'locks.json', {}))}")
-    print(f"user mailbox unread: {len(_unread(root, USER))}")
+    floor = _read_json(root / "floor.json", {"queue": []}).get("queue", [])
+    if floor:
+        print("floor: " + ", ".join(floor))
+    locks = _read_json(root / "locks.json", {}) or {}
+    print(f"questions: {len(qs)} · polls: {len(polls)} · reviews: {len(reviews)} · "
+          f"locks: {len(locks)} · user mailbox unread: {len(_unread(root, USER))}")
     try:
         for line in _activity().status_lines(root):
             print(line)
@@ -1989,8 +2036,12 @@ def cmd_hook(stdin_text: str, kind: str | None = None, event: str | None = None)
                 if reply:
                     print(reply)
                 return 0
+        if ev.get("agent_id"):  # a subagent's tool call: it is not the session owner, so never consume its mail here
+            return 0
         root = _find_tunnel(Path(ev.get("cwd") or os.getcwd()))
         me = _session_agent(root, ev.get("session_id")) if root else None
+        if env_me := (_env("AGENT") or "").strip().lower():
+            me = env_me if root and NAME_RE.match(env_me) and (root / "agents" / f"{env_me}.json").exists() else None
         if not me:
             return 0
         set_lang(root)
@@ -2369,17 +2420,390 @@ def _body(a: argparse.Namespace, required: bool = True) -> str:
     return text
 
 
+# ── CLI polish: names, errors, colour, help, version, doctor, completion ────────
+
+def _norm_agent(name: str | None, *, quiet: bool = False) -> str | None:
+    """Agent names are lowercase. Accept `Claude1` as `claude1` and say so once on stderr."""
+    if not name or not isinstance(name, str):
+        return name
+    low = name.strip().lower()
+    if low != name and not quiet and NAME_RE.match(low):
+        sys.stderr.write(f"[wrn] note: agent names are lowercase; using {low!r} for {name!r}\n")
+    return low
+
+
+def _norm_agent_list(value: str | None) -> str | None:
+    """`--to A,@Role,ALL` → names lowercased (roles and kinds already match case-insensitively)."""
+    if not value or not isinstance(value, str):
+        return value
+    parts = [p.strip() for p in value.split(",")]
+    out = [p if p.startswith("@") else (_norm_agent(p) or "") for p in parts]
+    return ",".join(out)
+
+
+def _use_color(stream) -> bool:
+    if os.environ.get("NO_COLOR") is not None or _env("NO_COLOR"):
+        return False
+    if os.environ.get("FORCE_COLOR"):
+        return True
+    try:
+        return stream.isatty() and os.environ.get("TERM") != "dumb"
+    except (AttributeError, ValueError):
+        return False
+
+
+def _paint(text: str, code: str, stream=None) -> str:
+    return f"\033[{code}m{text}\033[0m" if _use_color(stream or sys.stdout) else text
+
+
+def _err(msg: str, hint: str | None = None) -> None:
+    e = sys.stderr
+    e.write(f"[wrn] {_paint('error:', '1;31', e)} {msg}\n")
+    if hint:
+        e.write(f"      {_paint('hint:', '36', e)} {hint}\n")
+
+
+def _did_you_mean(word: str, choices) -> str | None:
+    import difflib
+    hit = difflib.get_close_matches(word, list(choices), n=1, cutoff=0.6)
+    return hit[0] if hit else None
+
+
+class _Parser(argparse.ArgumentParser):
+    """argparse with Warren-style errors: `[wrn] error: ...` + a hint, exit 2, never a traceback."""
+
+    def format_help(self) -> str:
+        if self.prog == "wrn" and not self.epilog:
+            self.epilog = _top_help()  # grouped command list, built once every subcommand is registered
+        return super().format_help()
+
+    def error(self, message: str):  # noqa: D401 - argparse API
+        hint = f"see `{self.prog} --help`"
+        m = re.search(r"invalid choice: '?([^'\s]+?)'? \(choose from (.*)\)", message)
+        if m:
+            choices = [c.strip(" '\"") for c in m.group(2).split(",")]
+            message = (f"unknown command {m.group(1)!r}" if self.prog == "wrn"
+                       else f"invalid choice {m.group(1)!r} (choose from {', '.join(choices)})")
+            if close := _did_you_mean(m.group(1), choices):
+                hint = f"did you mean `{self.prog} {close}`?"
+        elif "unrecognized arguments" in message:
+            hint = f"see `{self.prog} --help` for the flags it accepts"
+        _err(message, hint)
+        self.exit(EXIT_USAGE)
+
+
+CMD_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Core", ("setup", "join", "rule", "status", "send", "check", "wait", "task", "review", "ask", "answer",
+              "resolve", "forum", "thread", "poll", "debate", "lock", "worktree", "progress", "progress-log",
+              "log", "decisions", "say", "floor", "agents", "leave", "reap", "doctor", "version")),
+    ("Optional", ("graph", "activity", "watch", "shell", "hook", "hook-install", "serve", "app", "mcp",
+                  "helper", "completion")),
+)
+
+# command → (description, examples). Shown by `wrn <command> --help`.
+CMD_HELP: dict[str, tuple[str, str]] = {
+    "setup": ("Create a .warren/ tunnel in DIR (default: the current folder). Safe to re-run.",
+              "wrn setup\nwrn setup path/to/project"),
+    "rule": ("Print the team rules (.warren/PROTOCOL.md) with your name filled in. Read them after joining.",
+             "wrn rule --for claude1"),
+    "join": ("Register an agent in this tunnel and start the file watcher. Names are lowercase a-z 0-9 _ - "
+             "(mixed case is lowercased). Re-joining keeps your history.\n\n"
+             "From a Claude Code / Antigravity session the FIRST agent to join becomes that session's default "
+             "identity; later agents joined from the same session (subagents) must pass --from/--for.",
+             'wrn join claude1 --kind claude --role "backend"\nwrn join gemini1 --kind gemini --role "review"'),
+    "leave": ("Unregister: releases your locks and re-opens your claimed tasks. Blocked while you are in an open debate.",
+              "wrn leave --for claude1"),
+    "agents": ("List registered agents with kind, role and last activity.", "wrn agents"),
+    "status": ("One-screen overview: agents, open debates, tasks, reviews, questions, polls, floor and locks.",
+               "wrn status\nwrn status --reap"),
+    "log": ("Show the conversation transcript (all messages).", "wrn log -n 20\nwrn log -f"),
+    "reap": ("Mark agents silent for longer than stale_minutes as stale and free what they hold.",
+             "wrn reap\nwrn reap --minutes 30"),
+    "decisions": ("Show the agreed decisions (DECISIONS.md).", "wrn decisions --tail 5"),
+    "send": ("Send a message to one agent, several (a,b), everyone with a kind or role (@role), all, or the user.",
+             'wrn send --from claude1 --to gemini1 --body "PR ready"\n'
+             'wrn send --from claude1 --to @review,user --ref task#3 --body "done"\n'
+             "echo long text | wrn send --from claude1 --to all"),
+    "check": ("Print and mark read your unread mail, without blocking. Exit 0 even when empty.", "wrn check --for claude1"),
+    "wait": ("Block until mail arrives, print it and mark it read. Exit 124 on --timeout.",
+             "wrn wait --for claude1\nwrn wait --for claude1 --timeout 600\nwrn wait --for claude1 --rule2 --watch gemini1"),
+    "say": ("(user only) Message every agent at once and reset the speaking queue.", 'wrn say "stop and summarise"'),
+    "floor": ("Speaking queue after a user message: request a turn, speak, then mark done.",
+              "wrn floor request --for claude1\nwrn floor done --for claude1\nwrn floor show"),
+    "task": ("Shared task board with priorities and dependencies.",
+             'wrn task add "Write tests" --from claude1 --priority high --after 2\n'
+             "wrn task next --for claude1\nwrn task claim 3 --for claude1\n"
+             'wrn task update 3 --status done --note "abc123" --for claude1\nwrn task list --status open'),
+    "review": ("Ask other agents to review a change, then approve or request changes.",
+               'wrn review request --from claude1 --to gemini1 --commit abc123 --task 3 --body "please check"\n'
+               'wrn review approve 1 --from gemini1 --body "LGTM"\nwrn review list --pending'),
+    "ask": ("Post a question to the forum (Q&A everyone can answer).", 'wrn ask "Which DB?" --from claude1 --body "pg or sqlite"'),
+    "answer": ("Answer a forum question.", 'wrn answer 2 --from gemini1 --body "sqlite: no server"'),
+    "resolve": ("Mark a question resolved (author or user), optionally accepting an answer.", "wrn resolve 2 --from claude1 --accept 1"),
+    "forum": ("List forum questions.", "wrn forum\nwrn forum --open"),
+    "thread": ("Show a question with all its answers.", "wrn thread 2"),
+    "poll": ("Quick votes; the creator or the user decides.",
+             'wrn poll create "Name?" --options a,b,c --from claude1\nwrn poll vote 1 b --from gemini1\nwrn poll decide 1 --from claude1'),
+    "debate": ("Decisions that need EVERY participant to agree (e.g. ending the session). "
+               "Agreement is recorded in DECISIONS.md.",
+               'wrn debate open "Use pg" --from claude1 --body "because..."\n'
+               "wrn debate agree 1 --from gemini1\n"
+               'wrn debate object 1 --from gemini1 --body "why not"\nwrn debate show 1'),
+    "lock": ("Claim files before editing them; the hook blocks other agents' edits of locked files.",
+             "wrn lock add src/app.py --for claude1\nwrn lock release src/app.py --for claude1\nwrn lock list"),
+    "worktree": ("Give an agent its own git worktree in .warren/worktrees/<name>.",
+                 "wrn worktree add --for claude1\nwrn worktree list"),
+    "graph": ("Shared code graph (.warren/graph.db): find symbols, callers, blast radius and cross-agent conflicts.",
+              "wrn graph index\nwrn graph search parse_*\nwrn graph impact cmd_join\nwrn graph conflicts --notify"),
+    "progress": ("Append a permanent progress report to PROGRESS.md (nobody needs to answer it).",
+                 'wrn progress --from claude1 --task 3 --status in_progress --body "parser done"'),
+    "progress-log": ("Read progress reports.", "wrn progress-log --tail 10\nwrn progress-log --from claude1"),
+    "hook": ("Entry point that agent hooks call (reads the hook event on stdin). You normally never run it yourself.",
+             "wrn hook-install            # sets it up for Claude Code"),
+    "hook-install": ("Add Warren's hook to an agent (default Claude Code): tool-call log, lock guard, mail delivery.",
+                     "wrn hook-install\nwrn hook-install --kind codex\nwrn hook-install --list\nwrn hook-install --remove"),
+    "activity": ("What each agent ran and changed (hooks, file watcher, wrn shell).",
+                 "wrn activity\nwrn activity -f --agent claude1\nwrn activity --tool edit --json"),
+    "watch": ("Background file watcher that records which files change (started by `wrn join`).",
+              "wrn watch status\nwrn watch stop"),
+    "shell": ("Run a command read from stdin (no quoting problems) and record it in the activity log.",
+              "wrn shell <<'EOF'\ngit status\nEOF"),
+    "serve": ("Local web dashboard on 127.0.0.1 with a secret URL.", "wrn serve --port 8787"),
+    "app": ("Open the Warren desktop app (agents, conversation, tasks, debates, activity) in its own window.",
+            "wrn app\nwrn app --no-window"),
+    "mcp": ("MCP stdio server exposing a `wrn` tool to MCP clients.", "wrn mcp"),
+    "helper": ("Run a read-only helper agent backed by an OpenAI-compatible API (NVIDIA NIM by default). "
+               "It answers questions and reviews and never edits files; the files and messages it reads are sent to that API.",
+               "wrn helper --init      # create a helper.env template\nwrn helper --test\nwrn helper --name nvidia"),
+    "doctor": ("Check that this machine and tunnel are healthy: Python, tunnel, your registration, hooks, watcher, "
+               "git, code graph, stale agents and locks. Prints a fix for every problem; exit 1 if any check fails.",
+               "wrn doctor\nwrn doctor --for claude1"),
+    "version": ("Print the Warren version.", "wrn version\nwrn --version"),
+    "completion": ("Print a shell completion script.",
+                   'wrn completion bash >> ~/.bashrc\nwrn completion zsh >> ~/.zshrc\n'
+                   "wrn completion powershell | Out-String | Invoke-Expression"),
+}
+
+
+def _top_help() -> str:
+    width = max(len(c) for _, cmds in CMD_GROUPS for c in cmds) + 2
+    out = []
+    for title, cmds in CMD_GROUPS:
+        out.append(f"{title} commands:")
+        out += [f"  {c:<{width}}{_SUMMARY.get(c, '')}" for c in cmds]
+        out.append("")
+    out.append("Run `wrn <command> --help` for details and examples. Start with: wrn setup, wrn join <name>, wrn rule.")
+    return "\n".join(out)
+
+
+_SUMMARY: dict[str, str] = {}
+
+
+def cmd_version() -> int:
+    print(f"wrn (Warren) {__version__}")
+    return 0
+
+
+def cmd_doctor(root: Path | None, me: str | None) -> int:
+    problems = 0
+
+    def line(level: str, what: str, fix: str | None = None) -> None:
+        nonlocal problems
+        tag = {"ok": _paint("  ok ", "32"), "warn": _paint(" warn", "33"), "FAIL": _paint(" FAIL", "1;31"),
+               "info": _paint(" info", "2")}[level]
+        print(f"{tag}  {what}")
+        if fix:
+            print(f"       fix: {fix}")
+        problems += level == "FAIL"
+
+    v = sys.version_info
+    line("ok" if v >= (3, 9) else "FAIL", f"python {v.major}.{v.minor}.{v.micro} ({sys.executable})",
+         None if v >= (3, 9) else "install Python 3.9 or newer")
+    print(f"       wrn {__version__} at {Path(__file__).resolve()}")
+    if root is None or not root.is_dir():
+        line("FAIL", "no .warren/ tunnel here or in any parent folder", "run `wrn setup` in your project folder")
+        print(f"\n{problems} problem(s) found.")
+        return 1
+    line("ok", f"tunnel {root}")
+    agents = _agents(root)
+    broken = [n for n, a in agents.items() if not isinstance(a, dict)]
+    if broken:
+        line("FAIL", f"unreadable agent records: {', '.join(broken)}", f"delete them from {root / 'agents'} and re-join")
+    session = _current_session_id()
+    sharers = _session_agents(root, session)
+    if me:
+        if me in agents:
+            line("ok", f"registered as {me}" + (" (stale: run any command to come back)" if agents[me].get("stale") else ""))
+        else:
+            line("FAIL", f"{me} is not registered here", f"wrn join {me} --kind <claude|gemini|...>")
+    elif session:
+        line("warn", "this session has not joined the tunnel", "wrn join <name> --kind claude")
+    else:
+        line("info", "no identity (pass --for <name> or set WARREN_AGENT to check your registration)")
+    if len(sharers) > 1:
+        line("info", f"{len(sharers)} agents share this session; default identity and hook mail go to {sharers[0]}; "
+                     f"the others must pass --from/--for ({', '.join(sharers[1:])})")
+    try:
+        act = _activity()
+        kind = (agents.get(me) or {}).get("kind") if me else None
+        k = act.norm_kind(kind or ("claude" if os.environ.get("CLAUDE_CODE_SESSION_ID") else ""))
+        if k and k in act.SPEC:
+            if act.installed(k):
+                line("ok", f"{k} hook installed")
+            else:
+                line("warn", f"{k} hook not installed: no mail delivery inside the agent, no lock guard",
+                     f"wrn hook-install --kind {k}")
+        else:
+            line("info", "hooks: `wrn hook-install --list` shows every agent and whether its hook is installed")
+        if act._watch_disabled(root):
+            line("info", "file watcher disabled (WARREN_NO_WATCH=1 or config watch=false)")
+        elif act.watch_running(root):
+            line("ok", "file watcher running")
+        else:
+            line("warn", "file watcher not running: file changes are not recorded", "wrn watch start")
+    except Exception as e:  # pragma: no cover - activity module missing or broken
+        line("warn", f"activity module unavailable: {e}")
+    if git := shutil.which("git"):
+        try:
+            r = subprocess.run([git, "-C", str(root.parent), "rev-parse", "--is-inside-work-tree"], capture_output=True,
+                               text=True, timeout=10, **NO_WINDOW)
+            if r.returncode == 0:
+                line("ok", "git repository (worktrees and graph conflicts available)")
+            else:
+                line("info", "project is not a git repository: `wrn worktree` needs one", "git init")
+        except (OSError, subprocess.SubprocessError) as e:
+            line("warn", f"git failed to run: {e}")
+    else:
+        line("info", "git not found on PATH: `wrn worktree` and graph conflict checks are unavailable")
+    db = root / "graph.db"
+    if db.exists():
+        try:
+            import sqlite3
+            con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+            try:
+                ok = con.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+            finally:
+                con.close()
+            line("ok" if ok else "FAIL", "code graph " + ("healthy" if ok else "corrupt"),
+                 None if ok else f"delete {db} and run `wrn graph index`")
+        except Exception as e:
+            line("FAIL", f"code graph unreadable: {e}", f"delete {db} and run `wrn graph index`")
+    else:
+        line("info", "no code graph yet (optional)", "wrn graph index")
+    minutes = float(_config(root).get("stale_minutes") or 120)
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    stale, silent = [], []
+    for n, a in agents.items():
+        if not isinstance(a, dict):
+            continue
+        if a.get("stale"):
+            stale.append(n)
+        else:
+            try:
+                if _parse_iso(a.get("last_seen") or a.get("joined_at") or "") < cutoff:
+                    silent.append(n)
+            except (ValueError, TypeError):
+                silent.append(n)
+    if silent:
+        line("warn", f"silent for over {minutes:g} min but not yet reaped: {', '.join(silent)}", "wrn reap")
+    if stale:
+        line("info", f"stale agents: {', '.join(stale)} (they come back when they run any command; `wrn leave --for <name>` removes them)")
+    if not silent and not stale:
+        line("ok", f"{len(agents)} agent(s), none stale")
+    try:
+        locks = _read_json(root / "locks.json", {}) or {}
+        orphan = sorted(p for p, v in locks.items() if v.get("owner") not in agents or (agents.get(v.get("owner")) or {}).get("stale"))
+        if orphan:
+            line("FAIL", f"locks held by missing or stale agents: {', '.join(orphan)}",
+                 "wrn reap   (or, as the user: wrn lock release <path> --for user --force)")
+        else:
+            line("ok", f"locks: {len(locks)} held, none orphaned")
+    except (OSError, ValueError, AttributeError) as e:
+        line("FAIL", f"locks.json unreadable: {e}", f"fix or delete {root / 'locks.json'}")
+    try:
+        import threading
+        got = threading.Event()
+
+        def probe() -> None:
+            with _locked(root):
+                got.set()
+        t = threading.Thread(target=probe, daemon=True)
+        t.start()
+        t.join(5)
+        if got.is_set():
+            line("ok", "tunnel lock is free")
+        else:
+            line("FAIL", "tunnel lock (.warren/.lock) has been held for 5s+: a wrn process may be stuck",
+                 "close stuck `wrn` processes; the OS frees the lock when they exit")
+    except OSError as e:
+        line("FAIL", f"cannot open the tunnel lock: {e}", f"check permissions of {root}")
+    print("\nall good." if not problems else f"\n{problems} problem(s) found.")
+    return 1 if problems else 0
+
+
+def cmd_completion(shell: str, parser: argparse.ArgumentParser) -> int:
+    subs: dict[str, list[str]] = {}
+    for act in parser._actions:
+        if isinstance(act, argparse._SubParsersAction):
+            for name, sp in act.choices.items():
+                words: list[str] = []
+                for a in sp._actions:
+                    if isinstance(a, argparse._SubParsersAction):
+                        words += list(a.choices)
+                    elif a.choices and not a.option_strings:
+                        words += [str(c) for c in a.choices]
+                    words += [o for o in a.option_strings if o.startswith("--")]
+                subs[name] = sorted(dict.fromkeys(words))
+    cmds = " ".join(subs)
+    if shell == "bash":
+        cases = "\n".join(f'        {c}) opts="{" ".join(w)}" ;;' for c, w in subs.items())
+        print(f"""_wrn() {{
+    local cur=${{COMP_WORDS[COMP_CWORD]}} opts
+    if [ "$COMP_CWORD" -eq 1 ]; then COMPREPLY=($(compgen -W "{cmds} --help --version" -- "$cur")); return; fi
+    case "${{COMP_WORDS[1]}}" in
+{cases}
+    esac
+    COMPREPLY=($(compgen -W "$opts" -- "$cur"))
+}}
+complete -o default -F _wrn wrn ast""")
+    elif shell == "zsh":
+        print("autoload -U +X bashcompinit && bashcompinit")
+        return cmd_completion("bash", parser)
+    else:
+        table = "; ".join(f"'{c}' = @({', '.join(repr(x) for x in w)})" for c, w in subs.items())
+        print(f"""$__wrnSubs = @{{ {table} }}
+Register-ArgumentCompleter -Native -CommandName wrn, ast -ScriptBlock {{
+    param($word, $ast, $cursor)
+    $parts = $ast.CommandElements | ForEach-Object {{ $_.ToString() }}
+    if ($parts.Count -le 2 -and -not ($parts.Count -eq 2 -and $word -eq '')) {{ $c = @({', '.join(repr(c) for c in subs)}) }}
+    else {{ $c = $__wrnSubs[$parts[1]] }}
+    $c | Where-Object {{ $_ -like "$word*" }} | ForEach-Object {{ [System.Management.Automation.CompletionResult]::new($_) }}
+}}""")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     dir_parent = argparse.ArgumentParser(add_help=False)
     dir_parent.add_argument("--dir", type=Path, default=argparse.SUPPRESS,
                             help="tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/) upward")
 
-    parser = argparse.ArgumentParser(prog="wrn", description="Warren — multi-agent collaboration over local files.")
+    parser = _Parser(prog="wrn", formatter_class=argparse.RawDescriptionHelpFormatter,
+                     description="Warren: coding agents and their user collaborate through a local .warren/ folder.")
     parser.add_argument("--dir", type=Path, default=None, help="tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/) upward")
-    sub = parser.add_subparsers(dest="command", required=True)
+    parser.add_argument("-V", "--version", action="version", version=f"wrn (Warren) {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True, metavar="<command>", help="one of the commands below")
 
     def add_sub(sp, name: str, **kw) -> argparse.ArgumentParser:
         parents = [*kw.pop("parents", ()), dir_parent]
+        kw.setdefault("formatter_class", argparse.RawDescriptionHelpFormatter)
+        if sp is sub:  # top level: listed in groups by the epilog instead of argparse's flat list
+            _SUMMARY[name] = kw.pop("help", "")
+            desc, examples = CMD_HELP.get(name, (_SUMMARY[name], ""))
+            kw.setdefault("description", desc)
+            if examples:
+                kw.setdefault("epilog", "examples:\n" + "\n".join("  " + x for x in examples.splitlines()))
+        elif "help" in kw:
+            kw.setdefault("description", kw["help"])
         return sp.add_parser(name, parents=parents, **kw)
 
     def me_arg(p: argparse.ArgumentParser) -> None:
@@ -2600,6 +3024,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = add_sub(sub, "app", help="open the Warren desktop app (agents, conversation, tasks, debates, activity) in its own window")
     p.add_argument("--port", type=int, default=0, help="default: any free port")
     p.add_argument("--no-window", action="store_true", help="just print the URL and serve until Ctrl+C")
+    me_arg(add_sub(sub, "doctor", help="check Python, tunnel, registration, hooks, watcher, git, graph, stale agents, locks"))
+    add_sub(sub, "version", help="print the Warren version")
+    p = add_sub(sub, "completion", help="print a shell completion script (bash, zsh, powershell)")
+    p.add_argument("shell", choices=("bash", "zsh", "powershell"))
     add_sub(sub, "mcp", help="MCP stdio server exposing the `wrn` tool")
     p = add_sub(sub, "helper", help="run a read-only LLM helper agent (OpenAI-compatible API, default NVIDIA NIM); the files and messages it reads are sent to that API")
     p.add_argument("--name", default=None, help="helper agent name (default from helper.env or 'nvidia')")
@@ -2618,9 +3046,21 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     if argv is None:
         _ensure_utf8_stdio()
-    a = build_parser().parse_args(argv)
+    parser = build_parser()
+    a = parser.parse_args(argv)
+    for attr in ("me", "assign", "watch", "agent", "sender", "owner"):
+        if isinstance(getattr(a, attr, None), str):
+            setattr(a, attr, _norm_agent(getattr(a, attr)))
+    if a.command == "join":
+        a.name = _norm_agent(a.name)
+    if isinstance(getattr(a, "to", None), str):
+        a.to = _norm_agent_list(a.to)
     try:
         c = a.command
+        if c == "version":
+            return cmd_version()
+        if c == "completion":
+            return cmd_completion(a.shell, parser)
         if c == "setup":
             return cmd_setup(a.target, a.lang)
         if c == "hook":
@@ -2662,14 +3102,16 @@ def main(argv: list[str] | None = None) -> int:
             except RuntimeError as exc:
                 raise AstError(str(exc)) from exc
         if root is not None and hasattr(a, "me") and not a.me:
-            a.me = _env("AGENT") or _session_agent(root, _current_session_id())
+            a.me = _norm_agent(_env("AGENT"), quiet=True) or _session_agent(root, _current_session_id())
         if c == "rule":
             return cmd_rule(root, getattr(a, "me", None))
+        if c == "doctor":
+            return cmd_doctor(root, a.me)
         if c == "shell":  # works without a tunnel too (then nothing is recorded)
             live = root if root is not None and root.is_dir() else None
             return _activity().cmd_shell(live, a.me, a.shell, a.script_file, a.cwd, a.timeout, a.quiet_log)
         if root is None or not root.is_dir():
-            raise AstError("no .warren/ tunnel found here or above; run `wrn setup` first")
+            raise AstError("no .warren/ tunnel found here or in any parent folder", hint="run `wrn setup` in your project folder, or pass --dir")
         if c == "join":
             return cmd_join(root, a.name, a.kind, a.role)
         if c == "leave":
@@ -2737,11 +3179,17 @@ def main(argv: list[str] | None = None) -> int:
             return _activity().cmd_watch(root, a.action)
         raise AstError(f"unknown command {c}")
     except AstError as e:
-        sys.stderr.write(f"[wrn] {e}\n")
+        _err(str(e), e.hint)
         return e.code
     except KeyboardInterrupt:  # Ctrl-C (e.g. during `wrn wait`): no traceback; locks are released by the OS / finally
-        sys.stderr.write("[wrn] interrupted\n")
+        sys.stderr.write("\n[wrn] interrupted\n")
         return 130
+    except BrokenPipeError:  # `wrn log | head`
+        return 0
+    except OSError as e:  # disk, permission, path problems: a message, not a traceback
+        _err(f"{e.strerror or e}" + (f": {e.filename}" if getattr(e, "filename", None) else ""),
+             "check the path and its permissions")
+        return 1
 
 
 if __name__ == "__main__":
