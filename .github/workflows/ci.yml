@@ -39,6 +39,11 @@ jobs:
         run: python -m compileall -q warren.py warren_activity.py warren_app.py warren_graph.py warren_helper.py agent_social_tunnel.py
       - name: Run tests
         run: python -m pytest -q
+      - name: Run straight from the checkout
+        shell: bash
+        run: |
+          python warren.py --help > /dev/null
+          python agent_social_tunnel.py --help > /dev/null
 
   build:
     name: build + install smoke test
@@ -80,6 +85,9 @@ jobs:
           wrn check --for bob | grep -q "hello from CI"
           wrn task add "smoke task" --from alice
           wrn status
+          wrn hook-install --settings "$work/settings.json"
+          grep -q " hook" "$work/settings.json"
+          wrn graph index
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'ubuntu-latest'
         with:
