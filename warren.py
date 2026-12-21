@@ -1,0 +1,2220 @@
+#!/usr/bin/env python3
+"""Warren (`wrn`) — local-file collaboration for many coding agents and their user.
+
+Formerly "Agent Social Tunnel" (`ast`): the `ast` command, `.ast/` tunnels and AST_* variables keep working.
+
+Agents (Claude Code, Antigravity/Gemini, anything with a shell) never run each other's CLIs.
+Everything lives in a `.warren/` folder (or a pre-rename `.ast/`) found upward from cwd (like `.git/`), or --dir / $WARREN_DIR:
+
+  agents/<name>.json      registry (join / leave, last_seen, stale, session, worktree)
+  mail/<name>/<id>.json   per-agent mailbox + .cursor read pointer + .waiting (pid of a live `wait`)
+  tasks/ forum/ reviews/ polls/ debates/   one JSON per item
+  locks.json floor.json   file claims, speaking queue
+  transcript.md           every message (`wrn log -f`)
+  PROGRESS.md DECISIONS.md PROTOCOL.md   permanent logs and the rules
+  worktrees/<name>/       optional git worktree per agent
+  graph.db                optional shared code graph (`wrn graph`, see warren_graph.py)
+  activity/<name>.jsonl   what each agent ran and changed: hooks, file watcher, `wrn shell` (see warren_activity.py)
+
+All mutations take one flock on .warren/.lock. Stdlib only.
+"""
+from __future__ import annotations
+
+import argparse
+import html
+import io
+import json
+import os
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+if os.name == "nt":
+    import ctypes
+    import ctypes.wintypes as _wintypes
+    import msvcrt
+
+    class _OVERLAPPED(ctypes.Structure):
+        _fields_ = [
+            ("Internal", ctypes.c_size_t),
+            ("InternalHigh", ctypes.c_size_t),
+            ("Offset", _wintypes.DWORD),
+            ("OffsetHigh", _wintypes.DWORD),
+            ("hEvent", _wintypes.HANDLE),
+        ]
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.LockFileEx.argtypes = [
+        _wintypes.HANDLE, _wintypes.DWORD, _wintypes.DWORD,
+        _wintypes.DWORD, _wintypes.DWORD, ctypes.POINTER(_OVERLAPPED),
+    ]
+    _kernel32.LockFileEx.restype = _wintypes.BOOL
+    _kernel32.UnlockFileEx.argtypes = [
+        _wintypes.HANDLE, _wintypes.DWORD,
+        _wintypes.DWORD, _wintypes.DWORD, ctypes.POINTER(_OVERLAPPED),
+    ]
+    _kernel32.UnlockFileEx.restype = _wintypes.BOOL
+
+    def _flock_acquire(fd: int, *, shared: bool = False, nonblocking: bool = False) -> None:
+        flags = (0 if shared else 0x00000002) | (0x00000001 if nonblocking else 0)
+        ov = _OVERLAPPED()
+        if not _kernel32.LockFileEx(msvcrt.get_osfhandle(fd), flags, 0, 1, 0, ctypes.byref(ov)):
+            err = ctypes.get_last_error()
+            if nonblocking and err == 33:  # ERROR_LOCK_VIOLATION
+                raise BlockingIOError("file is locked")
+            raise ctypes.WinError(err)
+
+    def _flock_release(fd: int) -> None:
+        ov = _OVERLAPPED()
+        _kernel32.UnlockFileEx(msvcrt.get_osfhandle(fd), 0, 1, 0, ctypes.byref(ov))
+else:
+    import fcntl
+
+    def _flock_acquire(fd: int, *, shared: bool = False, nonblocking: bool = False) -> None:
+        mode = (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | (fcntl.LOCK_NB if nonblocking else 0)
+        fcntl.flock(fd, mode)
+
+    def _flock_release(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+UTC = timezone.utc
+
+TUNNEL = ".warren"
+LEGACY_TUNNELS = (".ast",)  # tunnels made before the rename keep working
+USER = "user"  # reserved name for the human
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+KINDS = ("message", "wait-request", "ping", "pong", "done", "user", "task", "question", "answer", "review", "poll", "debate")
+TASK_STATUSES = ("open", "claimed", "blocked", "review", "done")  # + "waiting" (automatic, deps not done)
+PRIORITIES = {"high": 0, "normal": 1, "low": 2}
+RULE2_HEARTBEAT_SEC = 1800.0
+DEFAULT_STALE_MIN = 120
+EXIT_USAGE = 2
+EXIT_CONFLICT = 3
+EXIT_TIMEOUT = 124
+EXIT_PEER_UNRESPONSIVE = 125
+ITEM_DIRS = ("agents", "tasks", "forum", "reviews", "polls", "debates")
+GITIGNORE = ("agents/", "mail/", "transcript.md", "floor.json", "locks.json", ".lock", ".msgseq", "*.tmp", "worktrees/",
+             "graph.db", "graph.db-wal", "graph.db-shm", "graph.lock", "activity/")
+_CAPTURE_LOCK = threading.Lock()
+
+_ENTRY_RE = re.compile(
+    r"<!-- progress:start agent=(?P<agent>[a-z0-9_-]+) task=(?P<task>[^\s]*) status=(?P<status>[^\s]*) ts=(?P<ts>[^\s]+) -->\n"
+    r"(?P<body>.*?)"
+    r"\n<!-- progress:end -->",
+    re.DOTALL,
+)
+_PROGRESS_HEADER = (
+    "# Agent Progress Log (영구 진행 상황 보고)\n\n"
+    "> 이 파일의 보고는 메시지와 별도이며 **응답하지 않습니다**. 추후 피드백·리뷰·회고 근거로 보존됩니다.\n\n"
+)
+
+RULES_MD = """# Warren 규칙
+
+여러 에이전트(Claude Code, Antigravity/Gemini, 그 밖의 에이전트)와 사용자가 이 폴더의 `.warren/` 파일로만 소통한다.
+**다른 에이전트의 CLI(`claude`, `agy` 등)를 절대 실행하지 않는다.**
+
+## 시작
+1. `wrn agents`로 등록된 에이전트를 본다. 내 이름을 정한다(기본: claude, gemini. 같은 종류가 이미 있으면 claude-2 처럼).
+2. `wrn join <me> --kind <claude|gemini|...> --role "맡은 일"`
+3. `wrn status`로 할 일·열린 토론·질문·잠긴 파일을 확인하고 일을 시작한다. 할 일 고르기: `wrn task next --for <me>`.
+
+## 채널 (코어 먼저, 나머지는 필요 시)
+**코어 (기본 작업 흐름):**
+| 무엇 | 명령 | 응답 |
+|---|---|---|
+| 메시지 (1명·여러 명·역할·전체·사용자) | `wrn send --to a,b \\| @역할 \\| all \\| user` | 필요 |
+| 메일 확인 (즉시 / 대기) | `wrn check` / `wrn wait --for <me>` | — |
+| 작업 보드 (우선순위·선행작업) | `wrn task add / claim / update / next / list / show` | 상태 변경으로 알림 |
+| **토론 (전원 합의·종료 게이트)** | `wrn debate open / say / propose / agree / object` | **전원 입장 표명 필수** |
+
+**선택 도구 (상황에 맞을 때만):**
+| 무엇 | 명령 | 응답 |
+|---|---|---|
+| 리뷰 요청 | `wrn review request / approve / changes` | 리뷰어는 판정 |
+| 질문 포럼 | `wrn ask / answer / resolve` | 답할 수 있으면 답변 |
+| 투표 | `wrn poll create / vote / decide` | 투표 |
+| 파일 잠금 / 작업 폴더 | `wrn lock ...` / `wrn worktree add` | — |
+| 공유 코드 그래프 | `wrn graph search / callers / callees / impact / source / changes / conflicts` | — |
+| 진행 보고 | `wrn progress` → PROGRESS.md | **금지** |
+| 결정 기록 | `wrn decisions` (DECISIONS.md 자동 누적) | — |
+| 사용자 발언 | 사용자가 `wrn say` / 대시보드로 전원에게 | 발언권 절차 |
+
+## 규칙
+1. **무한 대기·끊김 복구:** 할 일이 없으면 `wrn wait --for <me>`(기본 무제한). 메시지 수신(exit 0)·규칙2 중지(exit 125)·종료 합의가 아닌 이유로 끊기면(124, 세션 끊김) 다시 대기. 한 라운드를 끝내고 보낸 뒤에도 다시 대기.
+2. **대기 요청·30분 감시:** `--kind wait-request`는 보내는 쪽이 실제로 작업 중일 때만. 받은 쪽은 `wrn wait --for <me> --rule2 --watch <보낸이>` → 30분 무응답 시 자동 ping, 추가 30분이면 exit 125로 중지하고 사용자에게 알림. ping을 받으면 즉시 `--kind pong`으로 상태 회신.
+3. **종료는 토론으로만:** 끝났다고 생각하면 `wrn debate open "종료" --type done --body "끝난 것 / 남은 것 / 검증 결과"`. 모든 참여자가 현재 안에 `agree` 해야 합의가 되고, 그 전에는 누구도 종료(`wrn leave`)할 수 없다. 합의되면 문서 정리 후 `wrn leave --for <me>`, 재대기 없이 종료.
+4. **병렬 우선:** 누군가를 일방적으로 기다리게 두지 않는다. 열린 작업이 있으면 claim해서 한다.
+5. **억지 작업 금지:** 병렬을 맞추려고 필요 없는 일을 만들지 않는다. 할 일이 없으면 솔직히 대기.
+6. **진행 보고 무응답:** `wrn progress`는 아무도 깨우지 않고 PROGRESS.md에 영구 누적. 나중에 `wrn progress-log`로 참고.
+7. **작업 보드:** 일을 시작하기 전에 `wrn task claim <id>`. 남이 claim한 작업은 손대지 않는다. 선행 작업(`--after`)이 안 끝난 작업은 `waiting`이라 claim할 수 없고, 선행이 끝나면 자동으로 열린다. 막히면 `--status blocked --note 이유`, 끝나면 `--status done --note 결과`(또는 리뷰 요청). 못 할 일은 `--status open`.
+8. **리뷰:** 다른 에이전트의 확인이 필요한 변경은 `wrn review request --to <리뷰어> --commit <sha> [--task <id>]`. 리뷰어는 직접 확인한 뒤 `approve` 또는 `changes --body 이유`. 승인되면 연결된 작업은 done.
+9. **파일 잠금·작업 폴더:** 같은 파일을 여럿이 고칠 수 있으면 편집 전에 `wrn lock add <경로>`, 끝나면 `release`. 남이 잠근 파일은 고치지 말고 그 에이전트에게 send. 크게 갈라지는 작업은 `wrn worktree add --for <me>`로 내 브랜치(`warren/<me>`)·폴더에서 한다.
+10. **포럼·투표:** 특정 상대가 없는 질문은 `wrn ask`, 해결되면 묻는 쪽이 `wrn resolve <id> --accept N`. 선택지 중 고르면 되는 일은 `wrn poll`. 투표는 다수결 참고용이고 만든 쪽이나 사용자가 `poll decide`로 확정한다.
+11. **토론 (전원 합의가 필요한 일):** 종료, 큰 설계 변경, 계약·규칙 변경처럼 모두가 동시에 검토·검증해야 하는 것은 토론으로 올린다.
+    - 토론이 열리면 각 참여자는 **직접 검증한 뒤** `agree` 또는 `object --body 이유`. 이유 없는 반대·검증 없는 동의 금지.
+    - 반대 이유를 반영한 새 안은 `wrn debate propose <id> --body ...` → 모든 입장이 초기화되고 다시 전원 표명.
+    - 논거만 보탤 때는 `wrn debate say`. 전원이 현재 안에 동의하면 자동으로 합의되어 DECISIONS.md에 기록된다.
+    - 토론 참여자는 합의 전까지 나갈 수 없고, 자기 입장 표명이 밀려 있으면 멈추지 말고 먼저 표명한다. 자기 표명 후에는 `wrn wait`로 계속 듣는다.
+    - 끝내 합의가 안 되면 사용자에게 `wrn send --to user`로 쟁점을 정리해 보낸다. 사용자만 `wrn debate close`로 강제 종결할 수 있다.
+12. **사용자 개입·발언권:** `[user]` 메시지(`wrn say`)는 전원에게 동시에 간다. 각자 생각·작업을 끝낸 뒤, 말할 게 있으면 `wrn floor request --for <me>`로 줄을 선다. 차례가 오면 앞서 나온 발언이 함께 출력되니 읽고 `wrn send`, 그 다음 `wrn floor done --for <me>`. 할 말이 없으면 줄 서지 않는다. 사용자 지시는 다른 에이전트의 말보다 우선한다.
+13. **오래 조용한 에이전트:** 마지막 활동 후 일정 시간(기본 120분, `.warren/config.json`의 `stale_minutes`)이 지나면 stale로 표시되고, 잠금은 풀리며 진행 중 작업은 다시 열리고 진행 중 토론의 참여자에서 빠진다. 다시 명령을 쓰면 stale은 해제된다. 오래 걸리는 일 중에는 가끔 `wrn progress`나 `wrn status`를 실행한다.
+14. **공유 코드 그래프 (선택):** 누군가 `wrn graph index`를 한 번 실행하면 `.warren/graph.db`에 모든 에이전트가 같이 쓰는 코드 그래프가 생기고, 이후 질의할 때마다 바뀐 파일만 자동으로 다시 읽는다. 파일을 통째로 읽거나 grep을 반복하기 전에 `wrn graph search <이름>` → `wrn graph source <심볼>`로 필요한 코드만 꺼낸다. 함수를 고치기 전에는 `wrn graph impact <심볼>`로 영향 범위와 그 파일을 잠근·수정 중인 에이전트를 본다. worktree에서 일할 때는 가끔 `wrn graph conflicts`로 다른 에이전트 변경과 겹치는지 확인하고, 시그니처 변경이 남의 작업에 걸리면 send나 토론으로 먼저 맞춘다. 그래프가 있으면 `lock add`와 `review request --commit`이 영향 범위를 자동으로 알려 준다. 호출 관계는 이름 기준이라 같은 이름이 여럿이면 결과에 그렇게 표시된다.
+15. **활동 기록(감시):** 에이전트가 실행한 도구와 바뀐 파일은 `.warren/activity/`에 자동으로 남는다(토큰을 쓰지 않음). `wrn join`이 파일 감시를 켜고, 훅을 지원하는 에이전트는 사용자가 `wrn hook-install --kind <종류>`로 도구 호출 기록을 켠다(`wrn hook-install --list`). 훅이 없는 에이전트가 명령 기록을 남기려면 명령을 표준 입력으로 넘겨 `wrn shell`로 실행한다. 따옴표·`$`·한글이 깨지지 않는다: bash `wrn shell <<'EOF'` … `EOF`, PowerShell `@'` … `'@ | wrn shell`. 남이 잠근 파일을 고치려 하면 훅이 실행 전에 막는다. 확인은 `wrn activity [-f] [--agent <이름>]`.
+
+## 명령 요약
+```bash
+wrn join <me> --kind claude --role "백엔드"     wrn leave --for <me>     wrn agents | wrn status | wrn log [-f]
+wrn send --from <me> --to <a,b|@role|all|user> [--kind ...] [--ref task#3] --body "..."
+wrn check --for <me>     wrn wait --for <me> [--timeout N | --nowait] [--rule2 --watch <name>]
+wrn floor request|done --for <me>
+wrn task add "제목" --from <me> [--body ..] [--assign <n>] [--priority high|normal|low] [--after 1,2]
+wrn task next|claim <id>|update <id> [--status S] [--note ..] --for <me>     wrn task list|show <id>
+wrn review request --from <me> --to <n> [--commit sha] [--task id] --body ".."   wrn review approve|changes <id> --from <me> --body ".."
+wrn ask "제목" --from <me> [--body ..]   wrn answer <id> --body ".."   wrn resolve <id> [--accept N]   wrn forum | wrn thread <id>
+wrn poll create "제목" --options a,b,c --from <me>   wrn poll vote <id> <option>   wrn poll decide <id> [option]   wrn poll list|show <id>
+wrn debate open "제목" --from <me> --body "제안" [--type done|decision] [--to all]
+wrn debate say|propose|agree|object <id> --from <me> [--body ..]   wrn debate list|show <id>
+wrn lock add|release <path...> --for <me>   wrn lock list     wrn worktree add|remove --for <me>   wrn worktree list
+wrn graph index | stats | search <pat> | callers|callees|impact|source <name|Class.method|path:qual|path> | changes [--agent n] | conflicts [--notify]
+wrn progress --from <me> --task R5 --status in_progress --body "..."   wrn progress-log   wrn decisions
+wrn reap   wrn app (데스크톱 창)   wrn serve   wrn mcp   wrn hook-install [--kind <종류> | --list | --remove]
+wrn activity [-f] [--agent <n>] [--tool shell|edit|...]   wrn watch start|stop|status   wrn shell [--shell pwsh|bash|cmd] [--timeout N] <<'EOF' ... EOF
+```
+`--from/--for/--me`는 같은 뜻이다. 생략하면 `$WARREN_AGENT`, Claude Code·Antigravity에서는 join한 세션으로 자동 인식된다.
+이 파일(`.warren/PROTOCOL.md`)은 프로젝트별로 고쳐 써도 된다. `wrn rule`은 항상 이 파일을 출력한다.
+"""
+
+
+def _env(name: str) -> str | None:
+    """WARREN_<name>, falling back to the pre-rename AST_<name>."""
+    return os.environ.get(f"WARREN_{name}") or os.environ.get(f"AST_{name}")
+
+
+class AstError(Exception):
+    def __init__(self, msg: str, code: int = EXIT_USAGE) -> None:
+        super().__init__(msg)
+        self.code = code
+
+
+def now_iso() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse_iso(ts: str) -> datetime:
+    return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+
+
+def _win_retry(fn):
+    for attempt in range(8):
+        try:
+            return fn()
+        except PermissionError:
+            if os.name != "nt" or attempt == 7:
+                raise
+            time.sleep(0.005 * (attempt + 1))
+
+
+def _ensure_utf8_stdio() -> None:
+    if os.name != "nt":
+        return
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def _read_json(path: Path, default=None):
+    try:
+        return json.loads(_win_retry(lambda: path.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        return default
+
+
+def _write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    with tmp.open("w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+    try:
+        _win_retry(lambda: os.replace(tmp, path))
+    except Exception:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _write_json(path: Path, obj) -> None:
+    _write_text(path, json.dumps(obj, ensure_ascii=False, indent=1))
+
+
+@contextmanager
+def _locked(root: Path):
+    # not re-entrant: never nest
+    root.mkdir(parents=True, exist_ok=True)
+    with open(root / ".lock", "a+b") as fh:
+        _flock_acquire(fh.fileno(), shared=False, nonblocking=False)
+        try:
+            yield
+        finally:
+            _flock_release(fh.fileno())
+
+
+def _next_id(d: Path) -> int:  # caller holds the lock
+    return max((int(p.stem) for p in d.glob("*.json") if p.stem.isdigit()), default=0) + 1
+
+
+def _items(root: Path, kind: str) -> list[dict]:
+    return [_read_json(p) for p in sorted((root / kind).glob("*.json"), key=lambda p: int(p.stem)) if p.stem.isdigit()]
+
+
+def _item(root: Path, kind: str, iid: int, label: str) -> tuple[Path, dict]:
+    p = root / kind / f"{iid}.json"
+    obj = _read_json(p)
+    if obj is None:
+        raise AstError(f"no {label} #{iid}")
+    return p, obj
+
+
+def _decide(root: Path, source: str, title: str, text: str, who: str) -> None:
+    f = root / "DECISIONS.md"
+    with f.open("a", encoding="utf-8", newline="\n") as fh:
+        if fh.tell() == 0:
+            fh.write("# Decisions (합의·채택·확정된 결정 기록)\n\n")
+        fh.write(f"## [{now_iso()}] {source} · {title}\n- 확정: {who}\n\n{text.rstrip()}\n\n")
+
+
+def _config(root: Path) -> dict:
+    return _read_json(root / "config.json", {}) or {}
+
+
+# ── agents ────────────────────────────────────────────────────────────────────
+
+def _agents(root: Path) -> dict[str, dict]:
+    return {p.stem: _read_json(p) for p in sorted((root / "agents").glob("*.json"))}
+
+
+def _current_session_id() -> str | None:
+    if sid := os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        return sid
+    if cid := os.environ.get("ANTIGRAVITY_CONVERSATION_ID"):
+        return f"agy:{cid}"
+    return None
+
+
+def _is_agent_env() -> bool:
+    if os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or os.environ.get("ANTIGRAVITY_AGENT"):
+        return True
+    ast_agent = (_env("AGENT") or "").strip()
+    return bool(ast_agent and ast_agent != USER)
+
+
+def _guard_user_action(allow_agent_env: bool = False) -> None:
+    if not allow_agent_env and _is_agent_env():
+        raise AstError("agents cannot act as 'user' (only the human user may run this)", EXIT_CONFLICT)
+
+
+def _require(root: Path, name: str | None, *, as_actor: bool = True) -> str:
+    if not name:
+        raise AstError("who are you? pass --from/--for, set WARREN_AGENT, or `wrn join` from this session first")
+    if name == USER:
+        if as_actor:
+            _guard_user_action()
+        return name
+    if not NAME_RE.match(name):
+        raise AstError(f"invalid agent name {name!r} (a-z 0-9 _ -, max 32)")
+    if not (root / "agents" / f"{name}.json").exists():
+        raise AstError(f"{name} is not registered; run `wrn join {name}`")
+    return name
+
+
+def _session_agent(root: Path, session: str | None) -> str | None:
+    if not session:
+        return None
+    return next((n for n, a in _agents(root).items() if a.get("session") == session), None)
+
+
+def _touch(root: Path, name: str | None) -> None:
+    if not name or name == USER:
+        return
+    p = root / "agents" / f"{name}.json"
+    with _locked(root):
+        a = _read_json(p)
+        if a:
+            a["last_seen"] = now_iso()
+            a.pop("stale", None)
+            _write_json(p, a)
+
+
+def cmd_join(root: Path, name: str, kind: str, role: str) -> int:
+    if name == USER or not NAME_RE.match(name or ""):
+        raise AstError(f"invalid agent name {name!r} (a-z 0-9 _ -, max 32, not 'user')")
+    session = _current_session_id()
+    p = root / "agents" / f"{name}.json"
+    with _locked(root):
+        a = _read_json(p)
+        rejoin = a is not None
+        if a and session and a.get("session") not in (None, session) and not a.get("stale"):
+            raise AstError(f"{name} is taken by another live session; pick another name (e.g. {name}-2)", EXIT_CONFLICT)
+        a = a or {"name": name, "joined_at": now_iso()}
+        a.update(kind=kind or a.get("kind", "agent"), role=role or a.get("role", ""), last_seen=now_iso())
+        a.pop("stale", None)
+        if session:
+            a["session"] = session
+        _write_json(p, a)
+        (root / "mail" / name).mkdir(parents=True, exist_ok=True)
+    others = [n for n in _agents(root) if n != name]
+    if not rejoin:
+        _notify(root, name, others, f"{name}({a['kind']}) 합류 — 역할: {a['role'] or '-'}")
+    print(f"[wrn] {'re' if rejoin else ''}joined as {name}. others: {', '.join(others) or '-'}")
+    try:  # monitoring is a side feature: it must never make `join` fail
+        act = _activity()
+        act.ensure_watch(root)
+        if hint := act.join_hint(a["kind"]):
+            print(hint)
+    except Exception:
+        pass
+    return 0
+
+
+def _release_agent(root: Path, name: str, why: str) -> None:
+    """Free everything an agent holds (caller holds the lock)."""
+    locks = _read_json(root / "locks.json", {})
+    _write_json(root / "locks.json", {k: v for k, v in locks.items() if v["owner"] != name})
+    for t in _items(root, "tasks"):
+        if t["owner"] == name and t["status"] in ("claimed", "blocked"):
+            t.update(owner=None, status="open", updated_at=now_iso())
+            t["notes"].append({"at": now_iso(), "by": name, "text": f"{why}: 작업을 다시 open으로 돌림"})
+            _write_json(root / "tasks" / f"{t['id']}.json", t)
+    f = _read_json(root / "floor.json", {"round": 0, "queue": []})
+    if name in f["queue"]:
+        f["queue"].remove(name)
+        _write_json(root / "floor.json", f)
+
+
+def cmd_leave(root: Path, me: str) -> int:
+    _require(root, me)
+    with _locked(root):
+        blocking = [d for d in _items(root, "debates") if d["status"] == "open" and me in d["participants"]]
+        if blocking:
+            ids = ", ".join(f"#{d['id']} {d['title']}" for d in blocking)
+            raise AstError(f"open debate needs you until consensus: {ids}. agree/object, then `wrn wait`.", EXIT_CONFLICT)
+        _release_agent(root, me, "leave")
+        (root / "agents" / f"{me}.json").unlink()
+    _notify(root, me, list(_agents(root)), f"{me} 퇴장 (잠금 해제, 진행 중 작업은 open으로)")
+    print(f"[wrn] {me} left")
+    return 0
+
+
+def _is_helper(root: Path, name: str | None) -> bool:
+    if not name or name == USER:
+        return False
+    a = _agents(root).get(name)
+    return bool(a and a.get("kind") == "helper")
+
+
+def _forbid_helper(root: Path, me: str | None, action: str) -> None:
+    if _is_helper(root, me):
+        raise AstError(
+            f"helper agent '{me}' is restricted to read-only assistance and cannot run `{action}`",
+            EXIT_CONFLICT,
+        )
+
+
+def cmd_agents(root: Path) -> int:
+    agents = _agents(root)
+    if not agents:
+        print("[wrn] no agents yet: `wrn join <name> --kind ... --role ...`")
+    for n, a in agents.items():
+        flags = " STALE" if a.get("stale") else ""
+        flags += " waiting" if _is_waiting(root, n) else ""
+        flags += " [HELPER/RO]" if a.get("kind") == "helper" else ""
+        print(f"{n:14s} {a.get('kind', ''):10s} last_seen={a.get('last_seen', '-')}  unread={len(_unread(root, n))}{flags}  {a.get('role', '')}")
+    return 0
+
+
+def _reap(root: Path, minutes: float | None = None) -> list[str]:
+    minutes = minutes if minutes is not None else _config(root).get("stale_minutes", DEFAULT_STALE_MIN)
+    cutoff = datetime.now(UTC) - timedelta(minutes=minutes)
+    reaped: list[str] = []
+    agreed: list[dict] = []
+    with _locked(root):
+        for n, a in _agents(root).items():
+            if a.get("stale") or _parse_iso(a.get("last_seen", now_iso())) > cutoff or _is_waiting(root, n):
+                continue
+            a["stale"] = True
+            _write_json(root / "agents" / f"{n}.json", a)
+            _release_agent(root, n, "stale")
+            for d in _items(root, "debates"):
+                if d["status"] == "open" and n in d["participants"]:
+                    d["participants"].remove(n)
+                    d["posts"].append({"by": "warren", "at": now_iso(), "body": f"{n} stale → 참여자에서 제외"})
+                    if not d["participants"]:
+                        d.update(status="closed", outcome="(전원 stale로 자동 종결)", closed_at=now_iso())
+                        d["posts"].append({"by": "warren", "at": now_iso(), "body": "모든 참여자가 stale → 토론 자동 종결"})
+                    elif _consensus(root, d):
+                        agreed.append(d)
+                    _write_json(root / "debates" / f"{d['id']}.json", d)
+            reaped.append(n)
+    for n in reaped:
+        _notify(root, "warren", list(_agents(root)) + [USER], f"{n}: {minutes}분 넘게 활동이 없어 stale 처리 (잠금 해제·작업 open·토론 제외)")
+    for d in agreed:
+        _notify(root, "warren", d["participants"] + [USER], f"[토론 #{d['id']} 합의] {d['title']}", "debate", f"debate#{d['id']}")
+    return reaped
+
+
+# ── messages ──────────────────────────────────────────────────────────────────
+
+def _recipients(root: Path, sender: str, to: str) -> list[str]:
+    agents = _agents(root)
+    names: list[str] = []
+    for t in (x.strip() for x in to.split(",") if x.strip()):
+        if t == "all":
+            names += [n for n, a in agents.items() if not a.get("stale")]
+        elif t.startswith("@"):
+            key = t[1:].lower()
+            hit = [n for n, a in agents.items() if a.get("kind", "").lower() == key or key in a.get("role", "").lower()]
+            if not hit:
+                raise AstError(f"no agent with kind or role matching {t}")
+            names += hit
+        else:
+            names.append(_require(root, t, as_actor=False))
+    names = [n for n in dict.fromkeys(names) if n != sender]
+    if not names:
+        raise AstError("no recipients (nobody else registered?)")
+    return names
+
+
+def _fmt(m: dict) -> str:
+    ref = f" (re {m['ref']})" if m.get("ref") else ""
+    return f"── #{m['id']} [{m['kind']}] {m['from']} → {', '.join(m['to'])} · {m['at']}{ref}\n{m['body']}\n"
+
+
+def deliver(root: Path, sender: str, to: list[str], body: str, kind: str = "message", ref: str | None = None) -> int:
+    with _locked(root):
+        seq = root / ".msgseq"
+        mid = (int(seq.read_text().strip() or 0) if seq.exists() else 0) + 1
+        _write_text(seq, str(mid))
+        msg = {"id": mid, "kind": kind, "from": sender, "to": to, "at": now_iso(), "body": body.rstrip(), "ref": ref}
+        for n in to:
+            _write_json(root / "mail" / n / f"{mid:06d}.json", msg)
+        with (root / "transcript.md").open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write(_fmt(msg) + "\n")
+    return mid
+
+
+def _notify(root: Path, sender: str, names, body: str, kind: str = "message", ref: str | None = None) -> None:
+    names = [n for n in dict.fromkeys(names) if n and n != sender]
+    if names:
+        deliver(root, sender, names, body, kind, ref)
+
+
+def _cursor(root: Path, agent: str) -> int:
+    cur_f = root / "mail" / agent / ".cursor"
+    try:
+        return int(_win_retry(lambda: cur_f.read_text(encoding="utf-8")).strip() or 0)
+    except (FileNotFoundError, ValueError):
+        return 0
+
+
+def _unread(root: Path, agent: str) -> list[dict]:
+    box = root / "mail" / agent
+    cur = _cursor(root, agent)
+    files = sorted((p for p in box.glob("*.json") if p.stem.isdigit() and int(p.stem) > cur), key=lambda p: int(p.stem))
+    return [m for p in files if (m := _read_json(p))]
+
+
+def _ack(root: Path, agent: str, msgs: list[dict]) -> None:
+    cur = _cursor(root, agent)
+    nxt = max(cur, max(m["id"] for m in msgs))
+    _write_text(root / "mail" / agent / ".cursor", str(nxt))
+
+
+def _consume_unread(root: Path, agent: str) -> list[dict]:
+    with _locked(root):
+        msgs = _unread(root, agent)
+        if msgs:
+            _ack(root, agent, msgs)
+        return msgs
+
+
+def _print_msgs(msgs: list[dict]) -> None:
+    for m in msgs:
+        sys.stdout.write(_fmt(m) + "\n")
+    sys.stdout.flush()
+
+
+@contextmanager
+def _wait_lock(root: Path, agent: str):
+    marker = root / "mail" / agent / ".waiting"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    with open(marker, "a+b") as fh:
+        _flock_acquire(fh.fileno(), shared=True, nonblocking=False)
+        try:
+            yield
+        finally:
+            _flock_release(fh.fileno())
+
+
+def _is_waiting(root: Path, agent: str) -> bool:
+    marker = root / "mail" / agent / ".waiting"
+    if not marker.exists():
+        return False
+    try:
+        with open(marker, "a+b") as fh:
+            try:
+                _flock_acquire(fh.fileno(), shared=False, nonblocking=True)
+            except BlockingIOError:
+                return True
+            _flock_release(fh.fileno())
+            return False
+    except OSError:
+        return False
+
+
+def cmd_check(root: Path, me: str) -> int:
+    _require(root, me)
+    _touch(root, me)
+    msgs = _consume_unread(root, me)
+    if msgs:
+        _print_msgs(msgs)
+    else:
+        print(f"[wrn] no unread messages for {me}")
+    return 0
+
+
+def cmd_send(root: Path, me: str, to: str, body: str, kind: str, ref: str | None) -> int:
+    _require(root, me)
+    if kind == "done":
+        raise AstError('종료 합의는 토론으로: wrn debate open "종료" --type done --body "끝난 것 / 남은 것 / 검증 결과"')
+    names = _recipients(root, me, to)
+    mid = deliver(root, me, names, body, kind, ref)
+    _touch(root, me)
+    print(f"[wrn] sent #{mid} [{kind}] {me} → {', '.join(names)}")
+    return 0
+
+
+def cmd_wait(root: Path, me: str, timeout: float, poll: float, watch: str | None, hb: float, nowait: bool = False) -> int:
+    _require(root, me)
+    if hb and not watch:
+        raise AstError("--rule2/--heartbeat-sec needs --watch <name> (who you are waiting on)")
+    if watch:
+        _require(root, watch, as_actor=False)
+    _touch(root, me)
+    if nowait:
+        msgs = _consume_unread(root, me)
+        if msgs:
+            _print_msgs(msgs)
+            return 0
+        return EXIT_TIMEOUT
+    start = time.monotonic()
+    deadline = None if timeout <= 0 else start + timeout
+    ping_at = start + hb if hb else None
+    abort_at: float | None = None
+    last_touch = start
+    with _wait_lock(root, me):
+        while True:
+            msgs = _consume_unread(root, me)
+            if msgs:
+                _print_msgs(msgs)
+                _touch(root, me)
+                return 0
+            now = time.monotonic()
+            if now - last_touch >= 60:  # a waiting agent is alive; also clean up truly silent ones
+                last_touch = now
+                _touch(root, me)
+                _reap(root)
+            if watch and watch != USER and not (root / "agents" / f"{watch}.json").exists():
+                sys.stderr.write(f"[wrn] watched agent {watch} left; stop (exit {EXIT_PEER_UNRESPONSIVE})\n")
+                return EXIT_PEER_UNRESPONSIVE
+            if ping_at is not None and abort_at is None and now >= ping_at:
+                deliver(root, me, [watch], f"[연결 확인] {hb / 60:.1f}분째 응답이 없습니다. 작업 중이면 `--kind pong`으로 상태를 알려 주세요. "
+                        f"추가 {hb / 60:.1f}분 무응답이면 {me}는 작업을 중지합니다.", "ping")
+                sys.stderr.write(f"[wrn] rule 2: pinged {watch}\n")
+                abort_at = now + hb
+            elif abort_at is not None and now >= abort_at:
+                sys.stderr.write(f"[wrn] rule 2: {watch} unresponsive after ping; stop (exit {EXIT_PEER_UNRESPONSIVE})\n")
+                return EXIT_PEER_UNRESPONSIVE
+            if deadline is not None and now >= deadline:
+                sys.stderr.write(f"[wrn] timeout after {timeout:.1f}s (no new message for {me})\n")
+                return EXIT_TIMEOUT
+            time.sleep(poll)
+
+
+# ── user + floor ──────────────────────────────────────────────────────────────
+
+def cmd_say(root: Path, body: str, *, allow_agent_env: bool = False) -> int:
+    _guard_user_action(allow_agent_env)
+    agents = [n for n, a in _agents(root).items() if not a.get("stale")]
+    if not agents:
+        raise AstError("no active agents registered yet")
+    with _locked(root):  # new round: empty speaking queue before anyone can request
+        _write_json(root / "floor.json", {"round": now_iso(), "queue": []})
+    mid = deliver(root, USER, agents, body, "user")
+    print(f"[wrn] said #{mid} to {', '.join(agents)}")
+    return 0
+
+
+def cmd_floor(root: Path, action: str, me: str | None, timeout: float, poll: float) -> int:
+    path = root / "floor.json"
+    if action == "show":
+        print("floor queue: " + (", ".join(_read_json(path, {"queue": []})["queue"]) or "(empty)"))
+        return 0
+    if action == "reset":
+        with _locked(root):
+            _write_json(path, {"round": now_iso(), "queue": []})
+        print("[wrn] floor reset")
+        return 0
+    _require(root, me)
+    _touch(root, me)
+    with _locked(root):
+        f = _read_json(path, {"round": 0, "queue": []})
+        if action == "done":
+            was_head = bool(f["queue"]) and f["queue"][0] == me
+            if me in f["queue"]:
+                f["queue"].remove(me)
+            _write_json(path, f)
+            print(f"[wrn] {'released' if was_head else 'left queue'}; next: {f['queue'][0] if f['queue'] else '-'}")
+            return 0
+        if me not in f["queue"]:
+            f["queue"].append(me)
+            _write_json(path, f)
+        pos = f["queue"].index(me)
+    if pos:
+        sys.stderr.write(f"[wrn] queued #{pos + 1} behind {', '.join(f['queue'][:pos])}\n")
+    start = time.monotonic()
+    deadline = None if timeout <= 0 else start + timeout
+    last_touch = start
+    granted = False
+    is_main = threading.current_thread() is threading.main_thread()
+    old_sigterm = None
+    if is_main:
+        try:
+            old_sigterm = signal.getsignal(signal.SIGTERM)
+            signal.signal(signal.SIGTERM, lambda _s, _f: (_ for _ in ()).throw(SystemExit(143)))
+        except (ValueError, OSError, AttributeError):
+            old_sigterm = None
+    try:
+        while True:
+            q = _read_json(path, {"queue": []})["queue"]
+            if q and q[0] == me:
+                granted = True
+                print(f"[wrn] floor granted to {me}. 먼저 아래 메시지를 읽고 `wrn send` 후 `wrn floor done --for {me}`.")
+                msgs = _consume_unread(root, me)
+                if msgs:
+                    _print_msgs(msgs)
+                return 0
+            if me not in q:
+                print("[wrn] floor was reset (new user message?). read it with `wrn wait`.")
+                return EXIT_CONFLICT
+            now = time.monotonic()
+            if now - last_touch >= 60:
+                last_touch = now
+                _touch(root, me)
+            if deadline is not None and now >= deadline:
+                sys.stderr.write(f"[wrn] still waiting for floor behind {q[0]}\n")
+                return EXIT_TIMEOUT
+            time.sleep(poll)
+    finally:
+        if is_main and old_sigterm is not None:
+            try:
+                signal.signal(signal.SIGTERM, old_sigterm)
+            except (ValueError, OSError, AttributeError):
+                pass
+        if not granted:
+            with _locked(root):
+                f = _read_json(path, {"round": 0, "queue": []})
+                if me in f["queue"]:
+                    f["queue"].remove(me)
+                    _write_json(path, f)
+
+
+# ── tasks ─────────────────────────────────────────────────────────────────────
+
+def _unlock_dependents(root: Path) -> list[dict]:
+    """Open waiting tasks whose prerequisites are all done (caller holds the lock)."""
+    done = {t["id"] for t in _items(root, "tasks") if t["status"] == "done"}
+    opened = []
+    for t in _items(root, "tasks"):
+        if t["status"] == "waiting" and set(t.get("after", [])) <= done:
+            t["status"] = "claimed" if t["owner"] else "open"
+            t["notes"].append({"at": now_iso(), "by": "warren", "text": "선행 작업 완료 → " + t["status"]})
+            _write_json(root / "tasks" / f"{t['id']}.json", t)
+            opened.append(t)
+    return opened
+
+
+def _announce_opened(root: Path, opened: list[dict]) -> None:
+    for t in opened:
+        to = [t["owner"]] if t["owner"] else list(_agents(root))
+        _notify(root, "warren", to, f"[작업 #{t['id']}] 선행 작업이 끝나 시작 가능: {t['title']}", "task", f"task#{t['id']}")
+
+
+def _set_task_status(root: Path, tid: int, status: str, by: str, note: str, *, owner_override: str | None = None) -> tuple[dict, list[dict]]:
+    """Change a task's status (caller holds the lock). Returns the task and tasks it unlocked."""
+    p, t = _item(root, "tasks", tid, "task")
+    t["status"] = status
+    if status == "open":
+        t["owner"] = None
+    elif not t["owner"] and status in ("claimed", "blocked", "review"):
+        t["owner"] = owner_override or by
+    t["updated_at"] = now_iso()
+    t["notes"].append({"at": now_iso(), "by": by, "text": note})
+    _write_json(p, t)
+    return t, (_unlock_dependents(root) if status == "done" else [])
+
+
+def _task_line(t: dict) -> str:
+    pr = t.get("priority", "normal")
+    after = f" after {','.join(f'#{x}' for x in t.get('after', []))}" if t.get("after") else ""
+    return f"#{t['id']:<4} {t['status']:8s} {pr:6s} {t['owner'] or '-':14s} {t['title']}{after}"
+
+
+def cmd_task(root: Path, a: argparse.Namespace) -> int:
+    act = a.action
+    if act == "list":
+        tasks = [t for t in _items(root, "tasks")
+                 if (not a.status or t["status"] == a.status) and (not a.owner or t["owner"] == a.owner)]
+        for t in sorted(tasks, key=lambda t: (t["status"] == "done", PRIORITIES[t.get("priority", "normal")], t["id"])):
+            print(_task_line(t))
+        return 0
+    if act == "show":
+        _, t = _item(root, "tasks", a.id, "task")
+        print(_task_line(t) + f"\nby={t['created_by']} at={t['created_at']}\n")
+        if t["body"]:
+            print(t["body"] + "\n")
+        for n in t["notes"]:
+            print(f"- [{n['at']}] {n['by']}: {n['text']}")
+        return 0
+    me = _require(root, a.me)
+    _touch(root, me)
+    if act == "next":
+        mine = [t for t in _items(root, "tasks") if t["owner"] == me and t["status"] in ("claimed", "blocked")]
+        free = [t for t in _items(root, "tasks") if t["status"] == "open"]
+        for label, ts in (("내 작업", mine), ("가져갈 수 있는 작업", free)):
+            if ts:
+                t = min(ts, key=lambda t: (PRIORITIES[t.get("priority", "normal")], t["id"]))
+                print(f"{label}: {_task_line(t)}" + ("" if label == "내 작업" else f"\n→ `wrn task claim {t['id']}`"))
+                return 0
+        print("할 작업 없음 (waiting 작업은 선행 작업이 끝나면 열림)")
+        return 0
+    if act == "add":
+        _forbid_helper(root, me, "task add")
+        if a.assign:
+            _require(root, a.assign, as_actor=False)
+            if _is_helper(root, a.assign):
+                raise AstError(f"cannot assign task to read-only helper agent '{a.assign}'", EXIT_CONFLICT)
+        try:
+            after = [int(x.strip().lstrip("#")) for x in (a.after or "").split(",") if x.strip()]
+        except ValueError:
+            raise AstError(f"invalid task id in --after: {a.after!r}")
+        body = _body(a, required=False).rstrip()
+        with _locked(root):
+            existing = {t["id"]: t for t in _items(root, "tasks")}
+            missing = [x for x in after if x not in existing]
+            if missing:
+                raise AstError(f"no such prerequisite task: {missing}")
+            tid = _next_id(root / "tasks")
+            waiting = any(existing[x]["status"] != "done" for x in after)
+            status = "waiting" if waiting else ("claimed" if a.assign else "open")
+            t = {"id": tid, "title": a.title, "body": body, "status": status, "owner": a.assign,
+                 "priority": a.priority, "after": after, "created_by": me, "created_at": now_iso(),
+                 "updated_at": now_iso(), "notes": []}
+            _write_json(root / "tasks" / f"{tid}.json", t)
+        to = [a.assign] if a.assign else list(_agents(root))
+        hint = ("선행 작업이 끝나면 열립니다." if waiting else "배정되었습니다." if a.assign
+                else f"하실 분은 `wrn task claim {tid}`.")
+        _notify(root, me, to, f"[작업 #{tid} · {a.priority}] {a.title}\n{t['body']}\n{hint}".strip(), "task", f"task#{tid}")
+        print(f"[wrn] task #{tid} created ({status})")
+        return 0
+    _forbid_helper(root, me, f"task {act}")
+    with _locked(root):
+        p, t = _item(root, "tasks", a.id, "task")
+        prev_owner = t["owner"]
+        opened: list[dict] = []
+        if act == "claim":
+            if t["status"] == "done":
+                raise AstError(f"task #{t['id']} is already done", EXIT_CONFLICT)
+            if t["status"] == "waiting":
+                raise AstError(f"task #{t['id']} waits on {t.get('after')}", EXIT_CONFLICT)
+            if t["owner"] and t["owner"] != me:
+                raise AstError(f"task #{t['id']} is owned by {t['owner']}", EXIT_CONFLICT)
+            t, _ = _set_task_status(root, a.id, "claimed", me, "claim")
+            note = "claim"
+        else:  # update
+            if not a.status and not a.note:
+                raise AstError("task update needs --status and/or --note")
+            if a.status:
+                if t["status"] == "waiting" and me != USER:
+                    raise AstError(f"task #{t['id']} waits on {t.get('after')}", EXIT_CONFLICT)
+                if t["owner"] and t["owner"] != me and me != USER:
+                    raise AstError(f"task #{t['id']} is owned by {t['owner']}", EXIT_CONFLICT)
+            note = " · ".join(x for x in (a.status and f"→ {a.status}", a.note) if x)
+            t, opened = _set_task_status(root, a.id, a.status or t["status"], me, note)
+    notify_to = [t["created_by"], prev_owner, t["owner"]]
+    if t["status"] == "open":
+        notify_to += list(_agents(root))
+    _notify(root, me, notify_to, f"[작업 #{t['id']}] {t['title']} — {me}: {note}", "task", f"task#{t['id']}")
+    _announce_opened(root, opened)
+    print(f"[wrn] task #{t['id']} {t['status']} (owner {t['owner'] or '-'})")
+    return 0
+
+
+# ── reviews ───────────────────────────────────────────────────────────────────
+
+def cmd_review(root: Path, a: argparse.Namespace) -> int:
+    act = a.action
+    if act == "list":
+        for r in _items(root, "reviews"):
+            if a.pending and r["status"] != "pending":
+                continue
+            print(f"R{r['id']:<4} {r['status']:8s} {r['by']:12s} → {','.join(r['reviewers']):20s} {r.get('commit') or '-'}  {r['body'].splitlines()[0][:60] if r['body'] else ''}")
+        return 0
+    if act == "show":
+        _, r = _item(root, "reviews", a.id, "review")
+        print(f"R{r['id']} [{r['status']}] by {r['by']} → {', '.join(r['reviewers'])}  commit={r.get('commit') or '-'} task={r.get('task') or '-'}\n\n{r['body']}\n")
+        for c in r["comments"]:
+            print(f"── {c['by']} · {c['verdict']} · {c['at']}\n{c['body']}\n")
+        return 0
+    me = _require(root, a.me)
+    _touch(root, me)
+    _forbid_helper(root, me, f"review {act}")
+    if act == "request":
+        reviewers = _recipients(root, me, a.to)
+        body = _body(a, required=False).rstrip()
+        if a.commit and (root / "graph.db").exists():
+            try:
+                body = (body + "\n" + _graph().review_impact(root, sys.modules[__name__], me, a.commit)).strip()
+            except Exception as e:  # advisory only
+                print(f"[wrn graph] 리뷰 영향 범위 생략: {e}")
+        with _locked(root):
+            if a.task:
+                _item(root, "tasks", a.task, "task")
+            rid = _next_id(root / "reviews")
+            _write_json(root / "reviews" / f"{rid}.json", {
+                "id": rid, "by": me, "reviewers": reviewers, "commit": a.commit, "task": a.task,
+                "body": body, "status": "pending", "verdicts": {}, "at": now_iso(), "comments": []})
+            if a.task:
+                _set_task_status(root, a.task, "review", me, f"리뷰 요청 R{rid}")
+        _notify(root, me, reviewers, f"[리뷰 R{rid}] commit {a.commit or '-'} task {a.task or '-'}\n{body}\n"
+                f"확인 후 `wrn review approve {rid}` 또는 `wrn review changes {rid} --body 이유`", "review", f"R{rid}")
+        print(f"[wrn] review R{rid} requested from {', '.join(reviewers)}")
+        return 0
+    body = _body(a, required=False).rstrip()
+    if act == "changes" and not body:
+        raise AstError("changes needs --body with what to fix")
+    with _locked(root):
+        p, r = _item(root, "reviews", a.id, "review")
+        if r["status"] != "pending":
+            raise AstError(f"R{r['id']} is already {r['status']}", EXIT_CONFLICT)
+        if me not in r["reviewers"] and me != USER:
+            raise AstError(f"{me} is not a reviewer of R{a.id}", EXIT_CONFLICT)
+        verdict = "approved" if act == "approve" else "changes"
+        verdicts = r.setdefault("verdicts", {})
+        verdicts[me] = verdict
+        r["comments"].append({"by": me, "at": now_iso(), "verdict": verdict, "body": body})
+        opened: list[dict] = []
+        remaining: list[str] = []
+        if verdict == "changes":
+            r["status"] = "changes"
+            if r.get("task"):
+                _, opened = _set_task_status(root, r["task"], "claimed", me, f"R{r['id']} changes", owner_override=r["by"])
+        else:
+            remaining = [] if me == USER else [x for x in r["reviewers"] if verdicts.get(x) != "approved"]
+            if not remaining:
+                r["status"] = "approved"
+                if r.get("task"):
+                    _, opened = _set_task_status(root, r["task"], "done", me, f"R{r['id']} approved")
+        _write_json(p, r)
+    if remaining:
+        _notify(root, me, [r["by"]], f"[리뷰 R{r['id']} 부분 승인 ({me})] 남은 리뷰어: {', '.join(remaining)}\n{body}".strip(), "review", f"R{r['id']}")
+        print(f"[wrn] R{r['id']} approved by {me} (waiting on {', '.join(remaining)})")
+    else:
+        _notify(root, me, [r["by"]], f"[리뷰 R{r['id']} {r['status']}] {body}".strip(), "review", f"R{r['id']}")
+        _announce_opened(root, opened)
+        print(f"[wrn] R{r['id']} {r['status']}")
+    return 0
+
+
+# ── forum ─────────────────────────────────────────────────────────────────────
+
+def cmd_ask(root: Path, me: str, title: str, body: str, to: str) -> int:
+    _require(root, me)
+    _touch(root, me)
+    names = [n for n, x in _agents(root).items() if n != me and not x.get("stale")] if to == "all" else _recipients(root, me, to)
+    with _locked(root):
+        qid = _next_id(root / "forum")
+        _write_json(root / "forum" / f"{qid}.json", {"id": qid, "title": title, "body": body.rstrip(), "by": me, "at": now_iso(),
+                                                     "status": "open", "accepted": None, "posts": []})
+    _notify(root, me, names, f"[질문 Q{qid}] {title}\n{body.rstrip()}\n답변: `wrn answer {qid} --body ...`".strip(), "question", f"Q{qid}")
+    print(f"[wrn] question Q{qid} posted")
+    return 0
+
+
+def cmd_answer(root: Path, me: str, qid: int, body: str) -> int:
+    _require(root, me)
+    _touch(root, me)
+    with _locked(root):
+        p, q = _item(root, "forum", qid, "question")
+        if q["status"] != "open":
+            raise AstError(f"Q{qid} is already {q['status']}", EXIT_CONFLICT)
+        n = len(q["posts"]) + 1
+        q["posts"].append({"n": n, "by": me, "at": now_iso(), "body": body.rstrip()})
+        _write_json(p, q)
+    _notify(root, me, [q["by"], *(x["by"] for x in q["posts"])], f"[Q{qid} 답변 {n}] {q['title']}\n{body.rstrip()}", "answer", f"Q{qid}")
+    print(f"[wrn] answered Q{qid} (#{n})")
+    return 0
+
+
+def cmd_resolve(root: Path, me: str, qid: int, accept: int | None) -> int:
+    _require(root, me)
+    _touch(root, me)
+    with _locked(root):
+        p, q = _item(root, "forum", qid, "question")
+        if q["status"] != "open":
+            raise AstError(f"Q{qid} is already {q['status']}", EXIT_CONFLICT)
+        if me not in (q["by"], USER):
+            raise AstError("only the question author or the user can resolve", EXIT_CONFLICT)
+        if accept is not None and not 1 <= accept <= len(q["posts"]):
+            raise AstError(f"Q{qid} has no answer {accept}")
+        q.update(status="resolved", accepted=accept, resolved_by=me)
+        _write_json(p, q)
+        if accept:
+            post = q["posts"][accept - 1]
+            _decide(root, f"Q{qid}", q["title"], f"질문: {q['body']}\n\n채택 답변({post['by']}): {post['body']}", me)
+    _notify(root, me, [q["by"], *(x["by"] for x in q["posts"])],
+            f"[Q{qid} 해결] {q['title']}" + (f" — 채택: 답변 {accept}" if accept else ""), "answer", f"Q{qid}")
+    print(f"[wrn] Q{qid} resolved")
+    return 0
+
+
+def cmd_forum(root: Path, only_open: bool) -> int:
+    for q in _items(root, "forum"):
+        if only_open and q["status"] != "open":
+            continue
+        print(f"Q{q['id']:<4} {q['status']:8s} {len(q['posts'])} answers  by {q['by']:12s} {q['title']}")
+    return 0
+
+
+def cmd_thread(root: Path, qid: int) -> int:
+    _, q = _item(root, "forum", qid, "question")
+    print(f"Q{q['id']} [{q['status']}] {q['title']}\nby {q['by']} at {q['at']}\n\n{q['body']}\n")
+    for x in q["posts"]:
+        mark = " ✔ 채택" if q["accepted"] == x["n"] else ""
+        print(f"── 답변 {x['n']} · {x['by']} · {x['at']}{mark}\n{x['body']}\n")
+    return 0
+
+
+# ── polls ─────────────────────────────────────────────────────────────────────
+
+def _tally(p: dict) -> dict[str, int]:
+    return {o: sum(v == o for v in p["votes"].values()) for o in p["options"]}
+
+
+def cmd_poll(root: Path, a: argparse.Namespace) -> int:
+    act = a.action
+    if act == "list":
+        for p in _items(root, "polls"):
+            print(f"P{p['id']:<4} {p['status']:8s} {len(p['votes'])}/{len(p['voters'])} voted  {p['title']}"
+                  + (f"  → {p['decision']}" if p.get("decision") else ""))
+        return 0
+    if act == "show":
+        _, p = _item(root, "polls", a.id, "poll")
+        print(f"P{p['id']} [{p['status']}] {p['title']} (by {p['by']})")
+        for o, n in _tally(p).items():
+            who = ", ".join(v for v, c in p["votes"].items() if c == o)
+            print(f"  {o:20s} {n}  {who}")
+        missing = [v for v in p["voters"] if v not in p["votes"]]
+        print(f"  아직 안 함: {', '.join(missing) or '-'}" + (f"\n확정: {p['decision']} ({p['decided_by']})" if p.get("decision") else ""))
+        return 0
+    me = _require(root, a.me)
+    _touch(root, me)
+    if act == "create":
+        options = [o.strip() for o in a.options.split(",") if o.strip()]
+        if len(options) < 2:
+            raise AstError("a poll needs at least 2 --options")
+        voters = [n for n, x in _agents(root).items() if not x.get("stale")] if a.to == "all" else _recipients(root, me, a.to) + [me]
+        with _locked(root):
+            pid = _next_id(root / "polls")
+            _write_json(root / "polls" / f"{pid}.json", {"id": pid, "title": a.title, "options": options, "by": me,
+                                                         "at": now_iso(), "voters": voters, "votes": {}, "status": "open"})
+        _notify(root, me, voters, f"[투표 P{pid}] {a.title}\n선택지: {', '.join(options)}\n`wrn poll vote {pid} <선택지>`", "poll", f"P{pid}")
+        print(f"[wrn] poll P{pid} created")
+        return 0
+    with _locked(root):
+        path, p = _item(root, "polls", a.id, "poll")
+        if p["status"] != "open":
+            raise AstError(f"P{p['id']} is already decided: {p['decision']}", EXIT_CONFLICT)
+        if act == "vote":
+            if a.option not in p["options"]:
+                raise AstError(f"choose one of: {', '.join(p['options'])}")
+            if me not in p["voters"]:
+                p["voters"].append(me)
+            p["votes"][me] = a.option
+            _write_json(path, p)
+            complete = all(v in p["votes"] for v in p["voters"])
+        else:  # decide
+            if me not in (p["by"], USER):
+                raise AstError("only the poll creator or the user can decide", EXIT_CONFLICT)
+            choice = a.option
+            if not choice:
+                tally = sorted(_tally(p).items(), key=lambda kv: -kv[1])
+                if len(tally) > 1 and tally[0][1] == tally[1][1]:
+                    raise AstError(f"tie ({tally[0][0]} vs {tally[1][0]}); pass the option to decide")
+                choice = tally[0][0]
+            if choice not in p["options"]:
+                raise AstError(f"choose one of: {', '.join(p['options'])}")
+            p.update(status="decided", decision=choice, decided_by=me)
+            _write_json(path, p)
+            _decide(root, f"P{p['id']}", p["title"], f"결정: {choice}\n득표: {_tally(p)}", me)
+    if act == "vote":
+        print(f"[wrn] voted {a.option} on P{p['id']}")
+        if complete:
+            _notify(root, "warren", [p["by"], USER], f"[투표 P{p['id']}] 전원 투표 완료: {_tally(p)}\n확정: `wrn poll decide {p['id']}`", "poll", f"P{p['id']}")
+    else:
+        _notify(root, me, p["voters"] + [USER], f"[투표 P{p['id']} 확정] {p['title']} → {p['decision']}", "poll", f"P{p['id']}")
+        print(f"[wrn] P{p['id']} decided: {p['decision']}")
+    return 0
+
+
+# ── debates (unanimous consensus) ─────────────────────────────────────────────
+
+def _owes(d: dict) -> list[str]:
+    rev = len(d["revisions"])
+    return [n for n in d["participants"] if d["stances"].get(n, {}).get("rev") != rev]
+
+
+def _consensus(root: Path, d: dict) -> bool:
+    """Mark agreed when every participant agrees with the current revision (caller holds the lock)."""
+    rev = len(d["revisions"])
+    if d["status"] != "open" or not d["participants"]:
+        return False
+    if all(d["stances"].get(n, {}).get("rev") == rev and d["stances"][n]["stance"] == "agree" for n in d["participants"]):
+        d.update(status="agreed", outcome=d["revisions"][-1]["text"], closed_at=now_iso())
+        _decide(root, f"debate#{d['id']} ({d['type']})", d["title"],
+                f"참여자 전원 합의: {', '.join(d['participants'])}\n\n{d['outcome']}", "전원 합의")
+        return True
+    return False
+
+
+def _debate_view(d: dict) -> str:
+    rev = len(d["revisions"])
+    lines = [f"debate #{d['id']} [{d['status']}] ({d['type']}) {d['title']}  — by {d['by']}",
+             f"현재 안 (rev {rev}, {d['revisions'][-1]['by']}):", d["revisions"][-1]["text"], "", "입장:"]
+    for n in d["participants"]:
+        s = d["stances"].get(n)
+        if not s or s["rev"] != rev:
+            lines.append(f"  {n:14s} (표명 필요)")
+        else:
+            lines.append(f"  {n:14s} {s['stance']:7s} {s.get('reason', '')}")
+    return "\n".join(lines)
+
+
+def cmd_debate(root: Path, a: argparse.Namespace) -> int:
+    act = a.action
+    if act == "list":
+        for d in _items(root, "debates"):
+            if a.open and d["status"] != "open":
+                continue
+            owes = _owes(d) if d["status"] == "open" else []
+            print(f"D{d['id']:<4} {d['status']:7s} {d['type']:8s} rev{len(d['revisions'])}  {d['title']}"
+                  + (f"  (표명 필요: {', '.join(owes)})" if owes else ""))
+        return 0
+    if act == "show":
+        _, d = _item(root, "debates", a.id, "debate")
+        print(_debate_view(d))
+        if d["posts"]:
+            print("\n논의:")
+            for x in d["posts"]:
+                print(f"── {x['by']} · {x['at']}\n{x['body']}")
+        return 0
+    me = _require(root, a.me)
+    _touch(root, me)
+    body = _body(a, required=False).rstrip()
+    if act == "open":
+        _forbid_helper(root, me, "debate open")
+        if not body:
+            raise AstError("open needs --body with the concrete proposal everyone will agree or object to")
+        others = [n for n, x in _agents(root).items() if not x.get("stale") and x.get("kind") != "helper"] if a.to == "all" else [n for n in _recipients(root, me, a.to) if not _is_helper(root, n)]
+        participants = list(dict.fromkeys(([me] if me != USER else []) + [n for n in others if n != USER]))
+        if not participants:
+            raise AstError("no active agents to participate in debate")
+        if len(participants) < 2 and me != USER:
+            raise AstError("a debate needs at least 2 participants")
+        with _locked(root):
+            did = _next_id(root / "debates")
+            d = {"id": did, "title": a.title, "type": a.type, "by": me, "at": now_iso(), "status": "open",
+                 "participants": participants, "revisions": [{"by": me, "at": now_iso(), "text": body}],
+                 "stances": {}, "posts": []}
+            if me in participants:
+                d["stances"][me] = {"rev": 1, "stance": "agree", "reason": "제안자", "at": now_iso()}
+            _write_json(root / "debates" / f"{did}.json", d)
+        _notify(root, me, participants + [USER], f"[토론 D{did} 열림 · {a.type}] {a.title}\n\n{body}\n\n"
+                f"직접 검증한 뒤 `wrn debate agree {did}` 또는 `wrn debate object {did} --body 이유`. 전원 동의 전에는 아무도 종료할 수 없습니다.",
+                "debate", f"debate#{did}")
+        print(f"[wrn] debate D{did} opened with {', '.join(participants)}")
+        return 0
+    with _locked(root):
+        path, d = _item(root, "debates", a.id, "debate")
+        if d["status"] != "open":
+            raise AstError(f"D{d['id']} is already {d['status']}", EXIT_CONFLICT)
+        if act == "close":
+            if me != USER:
+                raise AstError("only the user can force-close a debate", EXIT_CONFLICT)
+            d.update(status="closed", outcome=body or "(사용자가 종결)", closed_at=now_iso())
+            _decide(root, f"debate#{d['id']} ({d['type']})", d["title"], f"사용자 강제 종결\n\n{d['outcome']}", USER)
+            note = f"사용자가 강제 종결: {d['outcome']}"
+        elif me not in d["participants"] and me != USER and not (act == "say" and _is_helper(root, me)):
+            raise AstError(f"{me} is not a participant of D{d['id']}", EXIT_CONFLICT)
+        elif act == "say":
+            if not body:
+                raise AstError("say needs --body")
+            d["posts"].append({"by": me, "at": now_iso(), "body": body})
+            note = f"{me}: {body}"
+        elif act == "propose":
+            _forbid_helper(root, me, "debate propose")
+            if not body:
+                raise AstError("propose needs --body with the full revised proposal")
+            d["revisions"].append({"by": me, "at": now_iso(), "text": body})
+            d["stances"] = {me: {"rev": len(d["revisions"]), "stance": "agree", "reason": "제안자", "at": now_iso()}} if me in d["participants"] else {}
+            note = f"{me}가 새 안(rev {len(d['revisions'])}) 제시 → 모든 입장 초기화, 전원 다시 표명\n\n{body}"
+        else:  # agree / object
+            _forbid_helper(root, me, f"debate {act}")
+            if me == USER:
+                raise AstError("the user is not a participant; use `say` or `close`")
+            if act == "object" and not body:
+                raise AstError("object needs --body with the reason (and ideally what would make you agree)")
+            d["stances"][me] = {"rev": len(d["revisions"]), "stance": "agree" if act == "agree" else "object",
+                                "reason": body, "at": now_iso()}
+            note = f"{me}: {'동의' if act == 'agree' else '반대'}" + (f" — {body}" if body else "")
+        agreed = _consensus(root, d)
+        _write_json(path, d)
+    if agreed:
+        done_hint = "\n종료 합의: 문서 정리 후 `wrn leave`." if d["type"] == "done" else ""
+        _notify(root, me, d["participants"] + [USER], f"[토론 D{d['id']} 합의 완료] {d['title']}\n{note}\n\n{d['outcome']}{done_hint}", "debate", f"debate#{d['id']}")
+    else:
+        _notify(root, me, d["participants"] + [USER], f"[토론 D{d['id']}] {d['title']}\n{note}", "debate", f"debate#{d['id']}")
+    print(_debate_view(d))
+    return 0
+
+
+# ── file locks + worktrees ────────────────────────────────────────────────────
+
+def _norm(root: Path, path: str) -> str:
+    p = Path(path).resolve()
+    wt_root = (root / "worktrees").resolve()
+    try:
+        rel_wt = p.relative_to(wt_root)
+        if len(rel_wt.parts) >= 2:
+            return Path(*rel_wt.parts[1:]).as_posix()
+    except ValueError:
+        pass
+    try:
+        return p.relative_to(root.parent.resolve()).as_posix()
+    except ValueError:
+        return p.as_posix()
+
+
+def _sibling(name: str):
+    """Modules that sit next to this file; found even under `python -I` (no script dir on sys.path)."""
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import importlib
+    return importlib.import_module(name)
+
+
+def _graph():
+    return _sibling("warren_graph")
+
+
+def cmd_lock(root: Path, action: str, me: str | None, paths: list[str], note: str, force: bool) -> int:
+    lf = root / "locks.json"
+    if action == "list":
+        for k, v in sorted(_read_json(lf, {}).items()):
+            print(f"{k}  ← {v['owner']} since {v['at']}  {v.get('note', '')}")
+        return 0
+    me = _require(root, me)
+    _touch(root, me)
+    _forbid_helper(root, me, f"lock {action}")
+    if not paths:
+        raise AstError("give at least one path")
+    keys = [_norm(root, x) for x in paths]
+    with _locked(root):
+        locks = _read_json(lf, {})
+        if action == "add":
+            taken = [f"{k} ({locks[k]['owner']})" for k in keys if k in locks and locks[k]["owner"] != me]
+            if taken:  # all-or-nothing
+                raise AstError("already locked: " + ", ".join(taken), EXIT_CONFLICT)
+            for k in keys:
+                locks[k] = {"owner": me, "at": now_iso(), "note": note}
+        else:
+            others = [k for k in keys if k in locks and locks[k]["owner"] != me and not (force and me == USER)]
+            if others:
+                raise AstError("not your lock: " + ", ".join(others) + " (the user may --force)", EXIT_CONFLICT)
+            for k in keys:
+                locks.pop(k, None)
+        _write_json(lf, locks)
+    print(f"[wrn] {action} {', '.join(keys)}")
+    if action == "add" and (root / "graph.db").exists():  # opt-in: only once `wrn graph index` has been run
+        try:
+            for w in _graph().lock_warnings(root, sys.modules[__name__], me, keys)[:15]:
+                print(f"[wrn graph] ⚠ {w}")
+        except Exception as e:  # the graph is advisory: never fail a lock because of it
+            print(f"[wrn graph] 영향 범위 확인 생략: {e}")
+    return 0
+
+
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+
+
+def cmd_worktree(root: Path, action: str, me: str | None, base: str) -> int:
+    repo = root.parent
+    if _git(repo, "rev-parse", "--show-toplevel").returncode != 0:
+        raise AstError(f"{repo} is not a git repository")
+    if action == "list":
+        sys.stdout.write(_git(repo, "worktree", "list").stdout)
+        return 0
+    me = _require(root, me)
+    _touch(root, me)
+    _forbid_helper(root, me, f"worktree {action}")
+    path, branch = root / "worktrees" / me, f"warren/{me}"
+    if _git(repo, "rev-parse", "--verify", "--quiet", branch).returncode != 0 and \
+            _git(repo, "rev-parse", "--verify", "--quiet", f"ast/{me}").returncode == 0:
+        branch = f"ast/{me}"  # made before the rename: keep working on it
+    if action == "add":
+        if path.exists():
+            print(f"[wrn] worktree already at {path} (branch {branch})")
+            return 0
+        has_branch = _git(repo, "rev-parse", "--verify", "--quiet", branch).returncode == 0
+        args = ["worktree", "add", str(path), branch] if has_branch else ["worktree", "add", "-b", branch, str(path), base]
+        r = _git(repo, *args)
+        if r.returncode != 0:
+            raise AstError(r.stderr.strip())
+        with _locked(root):
+            ap = root / "agents" / f"{me}.json"
+            a = _read_json(ap)
+            if a:
+                a["worktree"] = str(path)
+                _write_json(ap, a)
+        print(f"[wrn] worktree {path} on branch {branch}. work there; `wrn` commands still reach this tunnel.")
+        return 0
+    r = _git(repo, "worktree", "remove", str(path))  # refuses on uncommitted changes: never lose work
+    if r.returncode != 0:
+        raise AstError(r.stderr.strip() + " (commit or stash first; branch is kept)")
+    with _locked(root):
+        ap = root / "agents" / f"{me}.json"
+        a = _read_json(ap)
+        if a:
+            a.pop("worktree", None)
+            _write_json(ap, a)
+    print(f"[wrn] removed worktree {path}; branch {branch} kept")
+    return 0
+
+
+# ── progress (permanent) ──────────────────────────────────────────────────────
+
+def cmd_progress(progress_file: Path, *, sender: str, body: str, task: str, status: str, commit: str | None) -> int:
+    ts = now_iso()
+    safe_task = re.sub(r"\s+", "-", task.strip()) or "general"
+    safe_status = re.sub(r"\s+", "-", status.strip()) or "in_progress"
+    commit_suffix = f" · `{commit.strip()}`" if (commit and commit.strip()) else ""
+    entry = (
+        f"<!-- progress:start agent={sender} task={safe_task} status={safe_status} ts={ts} -->\n"
+        f"### [{ts}] {sender} · {safe_task} · {safe_status}{commit_suffix}\n\n"
+        f"{body.rstrip()}\n"
+        "<!-- progress:end -->\n\n"
+    )
+    with _locked(progress_file.parent):
+        with progress_file.open("a+", encoding="utf-8", newline="\n") as fh:
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() == 0:
+                fh.write(_PROGRESS_HEADER)
+            fh.write(entry)
+            fh.flush()
+            os.fsync(fh.fileno())
+    print(f"[progress] logged ({sender} · {safe_task} · {safe_status}) -> {progress_file}")
+    return 0
+
+
+def cmd_progress_log(progress_file: Path, *, sender: str | None, task: str | None, tail: int) -> int:
+    if not progress_file.exists():
+        print(f"[progress] no log yet at {progress_file}")
+        return 0
+    matches = list(_ENTRY_RE.finditer(progress_file.read_text(encoding="utf-8")))
+    matches = [m for m in matches if (not sender or m.group("agent") == sender) and (not task or m.group("task") == task)]
+    if tail > 0:
+        matches = matches[-tail:]
+    if not matches:
+        print("[progress] no matching entries")
+    for m in matches:
+        sys.stdout.write(m.group("body").strip() + "\n\n")
+    return 0
+
+
+# ── overview ──────────────────────────────────────────────────────────────────
+
+def cmd_status(root: Path, *, reap: bool = False) -> int:
+    if reap:
+        _reap(root)
+    print(f"tunnel: {root}")
+    print("agents:")
+    cmd_agents(root)
+    debates = [d for d in _items(root, "debates") if d["status"] == "open"]
+    print(f"open debates: {len(debates)}")
+    for d in debates:
+        print(f"  D{d['id']:<4} {d['type']:8s} {d['title']}  표명 필요: {', '.join(_owes(d)) or '-'}")
+    tasks = _items(root, "tasks")
+    print("tasks:  " + " · ".join(f"{s} {sum(t['status'] == s for t in tasks)}" for s in (*TASK_STATUSES, "waiting")))
+    for t in sorted((t for t in tasks if t["status"] != "done"), key=lambda t: (PRIORITIES[t.get("priority", "normal")], t["id"])):
+        print("  " + _task_line(t))
+    reviews = [r for r in _items(root, "reviews") if r["status"] == "pending"]
+    if reviews:
+        print("pending reviews: " + ", ".join(f"R{r['id']}({r['by']}→{','.join(r['reviewers'])})" for r in reviews))
+    qs = [q for q in _items(root, "forum") if q["status"] == "open"]
+    print(f"open questions: {len(qs)}")
+    for q in qs:
+        print(f"  Q{q['id']:<4} {len(q['posts'])} answers  {q['title']}")
+    polls = [p for p in _items(root, "polls") if p["status"] == "open"]
+    if polls:
+        print("open polls: " + ", ".join(f"P{p['id']} {p['title']} ({len(p['votes'])}/{len(p['voters'])})" for p in polls))
+    print("floor: " + (", ".join(_read_json(root / "floor.json", {"queue": []})["queue"]) or "-"))
+    print(f"locks: {len(_read_json(root / 'locks.json', {}))}")
+    print(f"user mailbox unread: {len(_unread(root, USER))}")
+    try:
+        for line in _activity().status_lines(root):
+            print(line)
+    except Exception:
+        pass
+    return 0
+
+
+def cmd_log(root: Path, n: int, follow: bool) -> int:
+    f = root / "transcript.md"
+    f.touch()
+    lines = f.read_text(encoding="utf-8").splitlines()
+    sys.stdout.write("\n".join(lines[-n:]) + "\n" if lines else "")
+    sys.stdout.flush()
+    if not follow:
+        return 0
+    with f.open(encoding="utf-8") as fh:
+        fh.seek(0, os.SEEK_END)
+        try:
+            while True:
+                chunk = fh.read()
+                if chunk:
+                    sys.stdout.write(chunk)
+                    sys.stdout.flush()
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            return 0
+
+
+def cmd_setup(target: Path) -> int:
+    root = target.resolve() / TUNNEL
+    legacy = next((target.resolve() / t for t in LEGACY_TUNNELS if (target.resolve() / t / ".lock").exists()), None)
+    if legacy and not root.exists():  # a tunnel from before the rename: keep it (worktrees and history live there)
+        root = legacy
+        print(f"[wrn] keeping the existing tunnel {root} (made before the rename; it works as before)")
+    for d in (*ITEM_DIRS, f"mail/{USER}"):
+        (root / d).mkdir(parents=True, exist_ok=True)
+    (root / ".lock").touch()  # marks a live tunnel (a committed copy inside a worktree has none)
+    gi = root / ".gitignore"
+    have = gi.read_text(encoding="utf-8").splitlines() if gi.exists() else []
+    missing = [x for x in GITIGNORE if x not in have]
+    if missing:  # messages are ephemeral; tasks/forum/progress/decisions can be committed
+        gi.write_text("\n".join(have + missing) + "\n", encoding="utf-8")
+    if not (root / "PROTOCOL.md").exists():  # keep project-local edits on re-run
+        (root / "PROTOCOL.md").write_text(RULES_MD, encoding="utf-8")
+    old = target.resolve() / ".cgt"  # import history from the 2-agent cgt tunnel
+    for src, dst in ((old / "PROGRESS.md", root / "PROGRESS.md"), (old / "inbox" / "transcript.md", root / "transcript.md")):
+        if src.exists() and not dst.exists():
+            shutil.copy2(src, dst)
+            print(f"[wrn] imported {src}")
+    print(f"[wrn] tunnel ready at {root}")
+    print("[wrn] next, in each agent: `wrn join <name> --kind <claude|gemini|...> --role ...` then `wrn rule --for <name>`")
+    print("[wrn] you: `wrn say \"...\"`, `wrn log -f`, `wrn status`, `wrn serve` (web dashboard)")
+    return 0
+
+
+def cmd_rule(root: Path | None, me: str | None) -> int:
+    proto = root / "PROTOCOL.md" if root else None
+    text = proto.read_text(encoding="utf-8") if proto and proto.exists() else RULES_MD
+    if root is None:
+        sys.stdout.write("> 아직 터널이 없습니다. 작업 폴더에서 먼저 `wrn setup`.\n")
+    else:
+        agents = _agents(root)
+        listing = ", ".join(f"{n}({a.get('role') or a.get('kind')})" for n, a in agents.items()) or "-"
+        sys.stdout.write(f"> 터널: {root}\n> 등록된 에이전트: {listing}\n")
+        if me and me not in agents:
+            sys.stdout.write(f"> {me}는 아직 등록되지 않았습니다: `wrn join {me} --kind ... --role ...`\n")
+    if me:
+        text = text.replace("<me>", me)
+        sys.stdout.write(f"> 당신은 **{me}** 입니다. 다른 에이전트의 CLI를 실행하지 마세요.\n")
+    sys.stdout.write("\n" + text)
+    return 0
+
+
+def cmd_decisions(root: Path, tail: int) -> int:
+    f = root / "DECISIONS.md"
+    if not f.exists():
+        print("[wrn] no decisions yet")
+        return 0
+    text = f.read_text(encoding="utf-8")
+    blocks = [b.strip() for b in re.split(r"(?m)^(?=## \[\d{4}-\d{2}-\d{2}T)", text) if b.lstrip().startswith("## [")]
+    for b in blocks[-tail:] if tail > 0 else blocks:
+        print(b + "\n")
+    return 0
+
+
+# ── Claude Code hooks ─────────────────────────────────────────────────────────
+
+def cmd_hook(stdin_text: str, kind: str | None = None, event: str | None = None) -> int:
+    """Agent hook entry point. Always exits 0 (except Kiro/Windsurf denials, which need exit 2).
+
+    `--kind` other than claude: activity record + file-lock check only (warren_activity.hook).
+    Claude Code (no --kind): PreToolUse/PostToolUse also go to the activity log; then, as before,
+    inject unread mail into context and keep the agent from stopping mid-debate.
+    Silent no-op (exit 0, no output) outside a tunnel or for sessions that never joined.
+    """
+    reply = None
+    try:
+        if (kind or "claude").lower() not in ("claude", "claude-code"):
+            out, err, code = _activity().hook(stdin_text, kind, event)
+            if out:
+                print(out)
+            if err:
+                sys.stderr.write(err + "\n")
+            return code
+        ev = json.loads(stdin_text or "{}")
+        name = ev.get("hook_event_name", "")
+        if name in ("PreToolUse", "PostToolUse"):
+            try:
+                reply, _, _ = _activity().hook(stdin_text, "claude", None)
+            except Exception:
+                reply = None
+            if name == "PreToolUse":
+                if reply:
+                    print(reply)
+                return 0
+        root = _find_tunnel(Path(ev.get("cwd") or os.getcwd()))
+        me = _session_agent(root, ev.get("session_id")) if root else None
+        if not me:
+            return 0
+        _touch(root, me)
+        if name == "Stop":
+            debates = [d for d in _items(root, "debates") if d["status"] == "open" and me in d["participants"]]
+            owed = [d for d in debates if me in _owes(d)]
+            if owed:
+                reason = "\n\n".join(_debate_view(d) for d in owed)
+                reason = (f"[wrn] 토론에서 {me}의 입장 표명이 필요합니다. 직접 검증한 뒤 "
+                          f"`wrn debate agree <id>` 또는 `wrn debate object <id> --body 이유`를 실행하세요.\n\n{reason}")
+            elif debates and not _is_waiting(root, me):
+                reason = (f"[wrn] 진행 중인 토론({', '.join('D' + str(d['id']) for d in debates)})이 합의 전입니다. "
+                          f"종료하지 말고 `wrn wait --for {me}`를 백그라운드로 실행해 계속 들으세요.")
+            elif not _is_waiting(root, me) and (msgs := _consume_unread(root, me)):
+                reason = f"[wrn] 멈추기 직전에 {me}에게 새 메시지 {len(msgs)}건이 도착했습니다:\n\n" + "\n".join(_fmt(m) for m in msgs)
+            else:
+                return 0
+            print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
+            return 0
+        msgs = _consume_unread(root, me)
+        if not msgs:
+            return 0
+        text = f"[wrn] {me}에게 온 새 메시지 {len(msgs)}건 (이미 읽음 처리됨):\n\n" + "\n".join(_fmt(m) for m in msgs)
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}, ensure_ascii=False))
+    except Exception as e:  # a hook must never break the session
+        sys.stderr.write(f"[wrn hook] {e}\n")
+    return 0
+
+
+def _is_hook_cmd(command: str) -> bool:
+    s = command.strip()
+    if not s:
+        return False
+    try:
+        parts = [p.strip("\"'") for p in shlex.split(s, posix=False)]
+    except ValueError:
+        parts = [p.strip("\"'") for p in s.split()]
+    # `... hook` or `... hook --kind <k> [--event pre|post]`
+    if "hook" not in parts:
+        return False
+    at = len(parts) - 1 - parts[::-1].index("hook")
+    tail = parts[at + 1:]
+    if len(tail) % 2 or any(tail[i] not in ("--kind", "--event") for i in range(0, len(tail), 2)) or at < 1:
+        return False
+    for tok in parts[:at]:
+        low = tok.replace("\\", "/").lower()
+        base = low.rsplit("/", 1)[-1]
+        if base.rsplit(".", 1)[0] in ("wrn", "warren", "ast") and base.rsplit(".", 1)[-1] in (base, "cmd", "exe", "bat", "ps1") \
+                or any(x in low for x in ("agent_social_tunnel", "agent-social-tunnel", "/warren.py")):
+            return True
+    return False
+
+
+def _format_hook_cmd(exe: str) -> str:
+    if os.name == "nt":
+        if exe.lower().endswith(".py"):
+            return f'"{sys.executable}" "{exe}" hook'
+        return f'"{exe}" hook' if " " in exe else f"{exe} hook"
+    return f"{shlex.quote(exe)} hook" if " " in exe else f"{exe} hook"
+
+
+def cmd_hook_install(settings_path: Path | None, kind: str | None = None, remove: bool = False, list_only: bool = False) -> int:
+    """Install Warren's hook into one agent (default Claude Code); see warren_activity.SPEC for the 16 supported."""
+    return _activity().cmd_hook_install(kind, settings_path, remove, list_only)
+
+
+def _activity():
+    mod = _sibling("warren_activity")
+    mod.W = sys.modules[__name__]
+    return mod
+
+
+# ── web dashboard ─────────────────────────────────────────────────────────────
+
+_PAGE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Warren dashboard</title><style>
+:root{--bg:#fafafa;--fg:#1d1d1f;--card:#fff;--line:#ddd;--accent:#2563eb}
+@media (prefers-color-scheme:dark){:root{--bg:#111;--fg:#eee;--card:#1b1b1b;--line:#333;--accent:#60a5fa}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,sans-serif}
+main{max-width:1100px;margin:auto;display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;min-width:0}
+pre{white-space:pre-wrap;word-break:break-word;margin:0;font:12px/1.45 ui-monospace,monospace;max-height:70vh;overflow:auto}
+textarea{width:100%;box-sizing:border-box;min-height:80px;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px;font:inherit}
+button{margin-top:8px;padding:6px 14px;border:0;border-radius:6px;background:var(--accent);color:#fff;font:inherit;cursor:pointer}
+h2{font-size:14px;margin:0 0 8px}</style></head><body><main>
+<section><h2>모두에게 말하기 (wrn say)</h2><form id="f"><textarea name="body" required></textarea><button>보내기</button> <span id="ok"></span></form>
+<h2 style="margin-top:16px">상태</h2><pre id="status"></pre></section>
+<section><h2>대화</h2><pre id="log"></pre></section>
+<section style="grid-column:1/-1"><h2>활동 (훅·파일 감시·wrn shell) <select id="ag"><option value="">전체</option></select></h2>
+<pre id="now" style="margin-bottom:8px"></pre><pre id="act"></pre></section></main><script>
+const T=new URLSearchParams(location.search).get('t');
+function keepEnd(el,txt){const atEnd=el.scrollTop+el.clientHeight>=el.scrollHeight-20;el.textContent=txt;if(atEnd)el.scrollTop=el.scrollHeight}
+async function tick(){const r=await fetch('/api?t='+encodeURIComponent(T));if(!r.ok)return;const j=await r.json();
+document.getElementById('status').textContent=j.status;keepEnd(document.getElementById('log'),j.log);
+const sel=document.getElementById('ag');for(const n of j.agents||[]){if(![...sel.options].some(o=>o.value===n)){const o=document.createElement('option');o.value=o.textContent=n;sel.appendChild(o)}}
+const a=await fetch('/api/activity?n=300&agent='+encodeURIComponent(sel.value)+'&t='+encodeURIComponent(T));if(!a.ok)return;const k=await a.json();
+document.getElementById('now').textContent=k.now;keepEnd(document.getElementById('act'),k.text||'아직 기록이 없습니다.')}
+document.getElementById('f').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.target);fd.append('t',T);
+const r=await fetch('/say',{method:'POST',body:new URLSearchParams(fd)});const txt=await r.text();
+document.getElementById('ok').textContent=r.ok?'보냄':('실패: '+txt.trim());
+if(r.ok)e.target.reset();tick()};tick();setInterval(tick,3000);</script></body></html>"""
+
+
+def _capture(fn, *args, **kwargs) -> tuple[int, str]:
+    buf = io.StringIO()
+    rc = 0
+    with _CAPTURE_LOCK:
+        with redirect_stdout(buf), redirect_stderr(buf):
+            try:
+                res = fn(*args, **kwargs)
+                rc = res if isinstance(res, int) else 0
+            except AstError as e:
+                buf.write(f"[wrn] {e}\n")
+                rc = e.code
+    return rc, buf.getvalue()
+
+
+def _make_server(root: Path, port: int):
+    """The dashboard / app server: 127.0.0.1 only, every call needs the secret token. Returns (server, url)."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import parse_qs, urlparse
+
+    token = secrets.token_urlsafe(16)  # other web pages can reach localhost: require the secret on every call
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a) -> None:
+            pass
+
+        def _ok_request(self, t: str | None) -> bool:
+            host = (self.headers.get("Host") or "").split(":")[0]
+            return host in ("127.0.0.1", "localhost") and t is not None and secrets.compare_digest(t, token)
+
+        def _send(self, code: int, body: str, ctype: str = "text/plain; charset=utf-8") -> None:
+            data = body.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self) -> None:
+            u = urlparse(self.path)
+            t = parse_qs(u.query).get("t", [None])[0]
+            if not self._ok_request(t):
+                return self._send(403, "forbidden")
+            if u.path == "/":
+                return self._send(200, _app().PAGE, "text/html; charset=utf-8")
+            if u.path == "/classic":
+                return self._send(200, _PAGE, "text/html; charset=utf-8")
+            if u.path == "/api/state":
+                return self._send(200, json.dumps(_app().state(root), ensure_ascii=False), "application/json")
+            if u.path == "/api":
+                _, status_out = _capture(cmd_status, root)
+                _, log_out = _capture(cmd_log, root, 300, False)
+                return self._send(200, json.dumps({"status": status_out, "log": log_out, "agents": list(_agents(root))},
+                                                  ensure_ascii=False), "application/json")
+            if u.path == "/api/activity":
+                q = parse_qs(u.query)
+                try:
+                    n = max(1, min(2000, int(q.get("n", ["200"])[0])))
+                except ValueError:
+                    n = 200
+                data = _activity().api(root, q.get("agent", [""])[0] or None, n)
+                return self._send(200, json.dumps(data, ensure_ascii=False), "application/json")
+            self._send(404, "not found")
+
+        def do_POST(self) -> None:
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self._send(400, "bad length")
+            if n < 0 or n > 100_000:
+                return self._send(413, "too large")
+            form = parse_qs(self.rfile.read(n).decode("utf-8", errors="replace"))
+            path = urlparse(self.path).path
+            if path not in ("/say", "/api/send", "/api/read") or not self._ok_request(form.get("t", [None])[0]):
+                return self._send(403, "forbidden")
+            if path == "/api/read":
+                return self._send(200, str(_app().mark_read(root)))
+            body = form.get("body", [""])[0]
+            if not body.strip():
+                return self._send(400, "empty")
+            if path == "/api/send":
+                try:
+                    return self._send(200, _app().send(root, form.get("to", [""])[0], body))
+                except AstError as e:
+                    return self._send(400, str(e))
+            rc, out = _capture(cmd_say, root, body, allow_agent_env=True)
+            self._send(200 if rc == 0 else 400, html.escape(out))
+
+    srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}/?t={token}"
+
+
+def _app():
+    mod = _sibling("warren_app")
+    mod.W = sys.modules[__name__]
+    return mod
+
+
+def cmd_serve(root: Path, port: int) -> int:
+    srv, url = _make_server(root, port)
+    print(f"[wrn] dashboard: {url}  (Ctrl+C to stop; `wrn app` opens it as a window)", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+# ── MCP server (stdio) ────────────────────────────────────────────────────────
+
+def _mcp_inspect(args: list[str]) -> tuple[str | None, bool]:
+    """Validate args for MCP safety and report whether the command may block."""
+    buf = io.StringIO()
+    try:
+        with _CAPTURE_LOCK, redirect_stdout(buf), redirect_stderr(buf):
+            ns = build_parser().parse_args(args)
+    except SystemExit:
+        return None, False
+    if ns.command in ("mcp", "serve", "app", "watch", "shell"):
+        return "not available over MCP", False
+    if ns.command == "log" and ns.follow:
+        return "log --follow is not available over MCP", False
+    if ns.command == "wait" and not ns.nowait and ns.timeout <= 0:
+        return "wait over MCP requires --timeout N (> 0) or --nowait", False
+    if ns.command == "floor" and ns.action == "request" and ns.timeout <= 0:
+        return "floor request over MCP requires --timeout N (> 0)", False
+    blocking = (ns.command == "wait" and not ns.nowait) or (ns.command == "floor" and ns.action == "request")
+    return None, blocking
+
+
+def cmd_mcp(root_hint: Path | None) -> int:
+    """Minimal MCP stdio server exposing one tool, `warren`, that runs any wrn subcommand."""
+    real_in, real_out = sys.stdin, sys.stdout
+    reply_lock = threading.Lock()
+    workers: list[threading.Thread] = []
+    script_path = str(Path(__file__).resolve())
+    tool = {
+        "name": "warren",
+        "description": ("Warren: talk to other coding agents and the user through the project's .warren/ folder. "
+                        "Pass CLI arguments, e.g. [\"status\"], [\"check\",\"--for\",\"gemini\"], "
+                        "[\"send\",\"--from\",\"gemini\",\"--to\",\"claude\",\"--body\",\"hi\"], "
+                        "[\"wait\",\"--for\",\"gemini\",\"--timeout\",\"600\"]. Pass [\"--dir\",\"/path/.warren\", ...] if cwd is elsewhere. "
+                        "Start with [\"rule\",\"--for\",\"<you>\"]. Always give wait/floor request a --timeout (or use check/--nowait)."),
+        "inputSchema": {"type": "object", "properties": {
+            "args": {"type": "array", "items": {"type": "string"}, "description": "wrn CLI arguments"},
+            "stdin": {"type": "string", "description": "optional text piped to the command (message bodies)"}},
+            "required": ["args"]},
+    }
+
+    def reply(mid, result=None, error=None) -> None:
+        msg = {"jsonrpc": "2.0", "id": mid, **({"error": error} if error else {"result": result})}
+        with reply_lock:
+            real_out.write(json.dumps(msg, ensure_ascii=False) + "\n")
+            real_out.flush()
+
+    def run_blocking(mid, cmd_args: list[str], stdin_text: str) -> None:
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        r = subprocess.run([sys.executable, script_path, *cmd_args], input=stdin_text, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", env=env, check=False)
+        out = r.stdout + r.stderr
+        reply(mid, {"content": [{"type": "text", "text": f"{out}\n(exit {r.returncode})"}], "isError": r.returncode != 0})
+
+    for line in real_in:
+        if not line.strip():
+            continue
+        try:
+            req = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        method, mid = req.get("method"), req.get("id")
+        if mid is None:
+            continue  # notification
+        if method == "initialize":
+            reply(mid, {"protocolVersion": req.get("params", {}).get("protocolVersion", "2025-06-18"),
+                        "capabilities": {"tools": {}}, "serverInfo": {"name": "warren", "version": "1"}})
+        elif method == "tools/list":
+            reply(mid, {"tools": [tool]})
+        elif method == "tools/call":
+            params = req.get("params", {})
+            args = [str(x) for x in params.get("arguments", {}).get("args", [])]
+            if root_hint:
+                args = ["--dir", str(root_hint), *args]
+            reject, blocking = _mcp_inspect(args)
+            if reject:
+                reply(mid, {"content": [{"type": "text", "text": reject}], "isError": True})
+                continue
+            stdin_text = params.get("arguments", {}).get("stdin", "")
+            if blocking:
+                t = threading.Thread(target=run_blocking, args=(mid, args, stdin_text), daemon=True)
+                workers.append(t)
+                t.start()
+                continue
+            buf = io.StringIO()
+            with _CAPTURE_LOCK:
+                sys.stdin = io.StringIO(stdin_text)
+                try:
+                    with redirect_stdout(buf), redirect_stderr(buf):
+                        try:
+                            code = main(args)
+                        except SystemExit as e:  # argparse errors
+                            code = e.code if isinstance(e.code, int) else 2
+                finally:
+                    sys.stdin = real_in
+            reply(mid, {"content": [{"type": "text", "text": f"{buf.getvalue()}\n(exit {code})"}], "isError": code not in (0, None)})
+        elif method == "ping":
+            reply(mid, {})
+        else:
+            reply(mid, error={"code": -32601, "message": f"unknown method {method}"})
+    for t in workers:
+        t.join()
+    return 0
+
+
+# ── cli ───────────────────────────────────────────────────────────────────────
+
+def _find_tunnel(start: Path) -> Path | None:
+    for d in (start, *start.parents):
+        for name in (TUNNEL, *LEGACY_TUNNELS):
+            if (d / name / ".lock").exists():  # live tunnel; skips a committed copy inside a worktree
+                return d / name
+    return None
+
+
+def _body(a: argparse.Namespace, required: bool = True) -> str:
+    if getattr(a, "body_file", None):
+        text = a.body_file.read_text(encoding="utf-8")
+    elif getattr(a, "body", None) == "-":
+        text = sys.stdin.read()
+    elif getattr(a, "body", None) is not None:
+        text = a.body
+    elif required:
+        text = sys.stdin.read()
+    else:
+        text = ""
+    if required and not text.strip():
+        raise AstError("empty body")
+    return text
+
+
+def build_parser() -> argparse.ArgumentParser:
+    dir_parent = argparse.ArgumentParser(add_help=False)
+    dir_parent.add_argument("--dir", type=Path, default=argparse.SUPPRESS,
+                            help="tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/) upward")
+
+    parser = argparse.ArgumentParser(prog="wrn", description="Warren — multi-agent collaboration over local files.")
+    parser.add_argument("--dir", type=Path, default=None, help="tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/) upward")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def add_sub(sp, name: str, **kw) -> argparse.ArgumentParser:
+        parents = [*kw.pop("parents", ()), dir_parent]
+        return sp.add_parser(name, parents=parents, **kw)
+
+    def me_arg(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--from", "--for", "--me", dest="me", default=None,
+                       help="your agent name (default $WARREN_AGENT or the agent that joined from this Claude Code / Antigravity session)")
+
+    def body_args(p: argparse.ArgumentParser, *, optional: bool = False) -> None:
+        hint = "text (use '-' for stdin)" if optional else "text (reads stdin if omitted)"
+        p.add_argument("--body", default=None, help=hint)
+        p.add_argument("--file", dest="body_file", type=Path, default=None)
+
+    p = add_sub(sub, "setup", help="create .warren/ in DIR (default cwd)")
+    p.add_argument("target", nargs="?", type=Path, default=Path("."))
+    me_arg(add_sub(sub, "rule", help="print the rules for an agent"))
+    p = add_sub(sub, "join", help="register an agent")
+    p.add_argument("name")
+    p.add_argument("--kind", default="", help="claude, gemini, codex, ...")
+    p.add_argument("--role", default="", help="what this agent is responsible for")
+    me_arg(add_sub(sub, "leave", help="unregister; releases locks, reopens claimed tasks (blocked while in an open debate)"))
+    add_sub(sub, "agents", help="list registered agents")
+    p = add_sub(sub, "status", help="dashboard: agents, debates, tasks, reviews, questions, polls, floor, locks")
+    p.add_argument("--reap", action="store_true", help="also reap stale agents before displaying status")
+    p = add_sub(sub, "log", help="show the conversation transcript")
+    p.add_argument("-n", type=int, default=40)
+    p.add_argument("-f", "--follow", action="store_true")
+    p = add_sub(sub, "reap", help="mark silent agents stale and free what they hold")
+    p.add_argument("--minutes", type=float, default=None, help="default: config stale_minutes or 120")
+    p = add_sub(sub, "decisions", help="show DECISIONS.md")
+    p.add_argument("--tail", type=int, default=10)
+
+    p = add_sub(sub, "send", help="message one, several (a,b), @role, all, or user")
+    me_arg(p)
+    p.add_argument("--to", required=True)
+    p.add_argument("--kind", choices=KINDS, default="message")
+    p.add_argument("--ref", default=None, help="e.g. task#3, Q2, D1, #15")
+    body_args(p)
+    me_arg(add_sub(sub, "check", help="instantly print & ack unread mail without blocking (exit 0 even if empty)"))
+    p = add_sub(sub, "wait", help="block until unread mail arrives, print it, mark read")
+    me_arg(p)
+    p.add_argument("--timeout", type=float, default=0.0, help="seconds before exit 124 (0 = forever)")
+    p.add_argument("--nowait", action="store_true", help="check once without blocking (exit 0 on mail, 124 if none)")
+    p.add_argument("--poll", type=float, default=0.5)
+    p.add_argument("--watch", default=None, help="rule 2: the agent you are waiting on")
+    p.add_argument("--heartbeat-sec", type=float, default=0.0)
+    p.add_argument("--rule2", action="store_true", help="= --heartbeat-sec 1800")
+    p = add_sub(sub, "say", help="(user) message ALL agents at once and reset the floor")
+    p.add_argument("body", nargs="?", default=None)
+    p = add_sub(sub, "floor", help="speaking queue after a user message")
+    p.add_argument("action", choices=("request", "done", "show", "reset"))
+    me_arg(p)
+    p.add_argument("--timeout", type=float, default=0.0)
+
+    p = add_sub(sub, "task", help="shared task board")
+    tsub = p.add_subparsers(dest="action", required=True)
+    tp = add_sub(tsub, "add")
+    tp.add_argument("title")
+    me_arg(tp)
+    body_args(tp, optional=True)
+    tp.add_argument("--assign", default=None)
+    tp.add_argument("--priority", choices=tuple(PRIORITIES), default="normal")
+    tp.add_argument("--after", default=None, help="prerequisite task ids, e.g. 1,2")
+    tp = add_sub(tsub, "list")
+    tp.add_argument("--status", choices=(*TASK_STATUSES, "waiting"), default=None)
+    tp.add_argument("--owner", default=None)
+    add_sub(tsub, "show").add_argument("id", type=int)
+    me_arg(add_sub(tsub, "next", help="your current task, else the best open one"))
+    tp = add_sub(tsub, "claim")
+    tp.add_argument("id", type=int)
+    me_arg(tp)
+    tp = add_sub(tsub, "update")
+    tp.add_argument("id", type=int)
+    me_arg(tp)
+    tp.add_argument("--status", choices=TASK_STATUSES, default=None)
+    tp.add_argument("--note", default=None)
+
+    p = add_sub(sub, "review", help="ask other agents to review a change")
+    rsub = p.add_subparsers(dest="action", required=True)
+    rp = add_sub(rsub, "request")
+    me_arg(rp)
+    rp.add_argument("--to", required=True)
+    rp.add_argument("--commit", default=None)
+    rp.add_argument("--task", type=int, default=None)
+    body_args(rp, optional=True)
+    for act in ("approve", "changes"):
+        rp = add_sub(rsub, act)
+        rp.add_argument("id", type=int)
+        me_arg(rp)
+        body_args(rp, optional=True)
+    add_sub(rsub, "list").add_argument("--pending", action="store_true")
+    add_sub(rsub, "show").add_argument("id", type=int)
+
+    p = add_sub(sub, "ask", help="post a question to the forum")
+    p.add_argument("title")
+    me_arg(p)
+    body_args(p, optional=True)
+    p.add_argument("--to", default="all")
+    p = add_sub(sub, "answer", help="answer a forum question")
+    p.add_argument("id", type=int)
+    me_arg(p)
+    body_args(p)
+    p = add_sub(sub, "resolve", help="mark a question resolved")
+    p.add_argument("id", type=int)
+    me_arg(p)
+    p.add_argument("--accept", type=int, default=None)
+    p = add_sub(sub, "forum", help="list questions")
+    p.add_argument("--open", action="store_true")
+    add_sub(sub, "thread", help="show a question with answers").add_argument("id", type=int)
+
+    p = add_sub(sub, "poll", help="quick votes; creator or user decides")
+    psub = p.add_subparsers(dest="action", required=True)
+    pp = add_sub(psub, "create")
+    pp.add_argument("title")
+    me_arg(pp)
+    pp.add_argument("--options", required=True, help="comma separated")
+    pp.add_argument("--to", default="all")
+    pp = add_sub(psub, "vote")
+    pp.add_argument("id", type=int)
+    pp.add_argument("option")
+    me_arg(pp)
+    pp = add_sub(psub, "decide")
+    pp.add_argument("id", type=int)
+    pp.add_argument("option", nargs="?", default=None)
+    me_arg(pp)
+    add_sub(psub, "list")
+    add_sub(psub, "show").add_argument("id", type=int)
+
+    p = add_sub(sub, "debate", help="decisions that need EVERY participant to agree (e.g. ending the session)")
+    dsub = p.add_subparsers(dest="action", required=True)
+    dp = add_sub(dsub, "open")
+    dp.add_argument("title")
+    me_arg(dp)
+    body_args(dp, optional=True)
+    dp.add_argument("--type", choices=("decision", "done"), default="decision")
+    dp.add_argument("--to", default="all")
+    for act in ("say", "propose", "agree", "object", "close"):
+        dp = add_sub(dsub, act)
+        dp.add_argument("id", type=int)
+        me_arg(dp)
+        body_args(dp, optional=True)
+    add_sub(dsub, "list").add_argument("--open", action="store_true")
+    add_sub(dsub, "show").add_argument("id", type=int)
+
+    p = add_sub(sub, "lock", help="claim files before editing")
+    p.add_argument("action", choices=("add", "release", "list"))
+    p.add_argument("paths", nargs="*")
+    me_arg(p)
+    p.add_argument("--note", default="")
+    p.add_argument("--force", action="store_true", help="(user only) release someone else's lock")
+    p = add_sub(sub, "worktree", help="per-agent git worktree in .warren/worktrees/<name> on branch warren/<name>")
+    p.add_argument("action", choices=("add", "remove", "list"))
+    me_arg(p)
+    p.add_argument("--base", default="HEAD")
+
+    p = add_sub(sub, "graph", help="shared code graph: symbols, callers, impact, cross-agent conflicts (.warren/graph.db)")
+    gsub = p.add_subparsers(dest="action", required=True)
+    me_arg(add_sub(gsub, "index", help="(re)build every view now: base + each agent worktree"))
+    add_sub(gsub, "stats", help="views, file and symbol counts")
+    gp = add_sub(gsub, "search", help="find symbols by name (substring, * wildcard)")
+    gp.add_argument("pattern")
+    gp.add_argument("--limit", type=int, default=50)
+    for act, hlp in (("callers", "who calls / imports / extends it"), ("callees", "what it calls, and where those are defined"),
+                     ("impact", "transitive callers (blast radius), with locks and other agents' edits"),
+                     ("source", "print just that symbol's code")):
+        gp = add_sub(gsub, act, help=hlp)
+        gp.add_argument("target", help="name, Class.method, path:qual, or a file path")
+        if act == "impact":
+            gp.add_argument("--depth", type=int, default=3)
+        if act == "source":
+            gp.add_argument("--max-lines", type=int, default=200)
+    gp = add_sub(gsub, "changes", help="symbols an agent's worktree changed vs base")
+    gp.add_argument("--agent", default=None)
+    gp = add_sub(gsub, "conflicts", help="changes in one agent's worktree that another agent's work depends on")
+    gp.add_argument("--notify", action="store_true", help="also message the agents involved")
+    for gp in gsub.choices.values():
+        if not any(x.dest == "me" for x in gp._actions):
+            me_arg(gp)
+        gp.add_argument("--view", default=None, help="base or an agent name (default: your worktree, else base)")
+
+    p = add_sub(sub, "progress", help="append a permanent progress report (never answered)")
+    me_arg(p)
+    p.add_argument("--task", default="general")
+    p.add_argument("--status", default="in_progress")
+    p.add_argument("--commit", default=None)
+    body_args(p)
+    p = add_sub(sub, "progress-log", help="read progress reports")
+    p.add_argument("--from", dest="sender", default=None)
+    p.add_argument("--task", default=None)
+    p.add_argument("--tail", type=int, default=20)
+
+    p = add_sub(sub, "hook", help="(agent hook) record tool calls, block edits of files others locked; Claude: also mail / Stop gate")
+    p.add_argument("--kind", default=None, help="agent whose hook calls this (default claude); see `wrn hook-install --list`")
+    p.add_argument("--event", default=None, help="pre or post: before or after the tool call (when the payload does not say)")
+    p = add_sub(sub, "hook-install", help="add the wrn hook to an agent (default Claude Code); --list shows all 16")
+    p.add_argument("--kind", default=None, help="claude, codex, agy, gemini, copilot, cursor, droid, qwen, auggie, devin, kiro, windsurf, opencode, kilo, pi, amp")
+    p.add_argument("--settings", type=Path, default=None, help="config file to edit instead of the agent's default")
+    p.add_argument("--remove", action="store_true", help="take Warren's hook out again")
+    p.add_argument("--list", dest="list_only", action="store_true", help="show every supported agent, whether it is installed, and where")
+    p = add_sub(sub, "activity", help="what each agent ran and changed (hooks, file watcher, wrn shell)")
+    p.add_argument("--agent", default=None)
+    p.add_argument("--tool", default=None, choices=("shell", "edit", "write", "read", "search", "mcp", "other"))
+    p.add_argument("-n", type=int, default=50)
+    p.add_argument("-f", "--follow", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--prune", type=int, default=None, metavar="DAYS", help="delete records older than DAYS and exit")
+    p = add_sub(sub, "watch", help="background file watcher that records which files change (started by `join`)")
+    p.add_argument("action", choices=("start", "stop", "status", "run"))
+    p = add_sub(sub, "shell", help="run a command read from stdin (no quoting problems) and record it")
+    me_arg(p)
+    p.add_argument("--shell", default="auto", choices=("auto", "bash", "sh", "zsh", "pwsh", "powershell", "cmd"))
+    p.add_argument("--file", dest="script_file", type=Path, default=None, help="run this script file instead of stdin")
+    p.add_argument("--cwd", type=Path, default=None)
+    p.add_argument("--timeout", type=float, default=0, help="seconds; kills the whole process tree and exits 124")
+    p.add_argument("--quiet-log", action="store_true", help="record that a command ran, not its text or output")
+    p = add_sub(sub, "serve", help="local web dashboard (127.0.0.1, secret URL)")
+    p.add_argument("--port", type=int, default=8787)
+    p = add_sub(sub, "app", help="open the Warren desktop app (agents, conversation, tasks, debates, activity) in its own window")
+    p.add_argument("--port", type=int, default=0, help="default: any free port")
+    p.add_argument("--no-window", action="store_true", help="just print the URL and serve until Ctrl+C")
+    add_sub(sub, "mcp", help="MCP stdio server exposing the `wrn` tool")
+    p = add_sub(sub, "helper", help="run read-only NVIDIA NIM helper agent in any tunnel")
+    p.add_argument("--name", default=None, help="helper agent name (default from helper.env or 'nvidia')")
+    p.add_argument("--model", default=None, help="NVIDIA NIM model ID override")
+    p.add_argument("--role", default=None, help="role description override")
+    p.add_argument("--reply-all", action="store_true", help="always send replies with --to all")
+    p.add_argument("--no-greet", action="store_true", help="skip greeting message on join")
+    p.add_argument("--test", action="store_true", help="test NVIDIA API + read-only tool calling once without joining")
+    p.add_argument("--config", action="store_true", help="show global helper.env path and current config")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        _ensure_utf8_stdio()
+    a = build_parser().parse_args(argv)
+    try:
+        c = a.command
+        if c == "setup":
+            return cmd_setup(a.target)
+        if c == "hook":
+            try:
+                text = sys.stdin.read()
+            except Exception:
+                text = ""
+            return cmd_hook(text, a.kind, a.event)
+        if c == "hook-install":
+            return cmd_hook_install(a.settings, a.kind, a.remove, a.list_only)
+        env_dir = _env("DIR")
+        root = a.dir or (Path(env_dir) if env_dir else None) or _find_tunnel(Path.cwd())
+        if _env("HELPER_LOCKED") == "1":
+            locked_dir = Path(env_dir).resolve() if env_dir else None
+            if locked_dir is None or root is None or root.resolve() != locked_dir:
+                raise AstError("locked helper cannot access another tunnel", EXIT_CONFLICT)
+            locked_agent = _env("AGENT")
+            if hasattr(a, "me") and a.me and locked_agent and a.me != locked_agent:
+                raise AstError(f"locked helper '{locked_agent}' cannot impersonate '{a.me}'", EXIT_CONFLICT)
+        if c == "mcp":
+            return cmd_mcp(a.dir or (Path(env_dir) if env_dir else None))
+        if c == "helper":
+            helper = _sibling("warren_helper")
+            try:
+                return helper.run_helper_command(
+                    root,
+                    name=a.name,
+                    model=a.model,
+                    role=a.role,
+                    reply_all=a.reply_all,
+                    greet=not a.no_greet,
+                    test_only=a.test,
+                    show_config=a.config,
+                )
+            except RuntimeError as exc:
+                raise AstError(str(exc)) from exc
+        if root is not None and hasattr(a, "me") and not a.me:
+            a.me = _env("AGENT") or _session_agent(root, _current_session_id())
+        if c == "rule":
+            return cmd_rule(root, getattr(a, "me", None))
+        if c == "shell":  # works without a tunnel too (then nothing is recorded)
+            live = root if root is not None and root.is_dir() else None
+            return _activity().cmd_shell(live, a.me, a.shell, a.script_file, a.cwd, a.timeout, a.quiet_log)
+        if root is None or not root.is_dir():
+            raise AstError("no .warren/ tunnel found here or above; run `wrn setup` first")
+        if c == "join":
+            return cmd_join(root, a.name, a.kind, a.role)
+        if c == "leave":
+            return cmd_leave(root, a.me)
+        if c == "agents":
+            return cmd_agents(root)
+        if c == "status":
+            return cmd_status(root, reap=a.reap)
+        if c == "log":
+            return cmd_log(root, a.n, a.follow)
+        if c == "reap":
+            reaped = _reap(root, a.minutes)
+            print(f"[wrn] stale: {', '.join(reaped) or '-'}")
+            return 0
+        if c == "decisions":
+            return cmd_decisions(root, a.tail)
+        if c == "send":
+            return cmd_send(root, a.me, a.to, _body(a), a.kind, a.ref)
+        if c == "check":
+            return cmd_check(root, a.me)
+        if c == "wait":
+            hb = a.heartbeat_sec or (RULE2_HEARTBEAT_SEC if a.rule2 else 0.0)
+            return cmd_wait(root, a.me, a.timeout, a.poll, a.watch, hb, nowait=a.nowait)
+        if c == "say":
+            return cmd_say(root, _body(a))
+        if c == "floor":
+            return cmd_floor(root, a.action, a.me, a.timeout, 0.3)
+        if c == "task":
+            return cmd_task(root, a)
+        if c == "review":
+            return cmd_review(root, a)
+        if c == "ask":
+            return cmd_ask(root, a.me, a.title, _body(a, required=False), a.to)
+        if c == "answer":
+            return cmd_answer(root, a.me, a.id, _body(a))
+        if c == "resolve":
+            return cmd_resolve(root, a.me, a.id, a.accept)
+        if c == "forum":
+            return cmd_forum(root, a.open)
+        if c == "thread":
+            return cmd_thread(root, a.id)
+        if c == "poll":
+            return cmd_poll(root, a)
+        if c == "debate":
+            return cmd_debate(root, a)
+        if c == "lock":
+            return cmd_lock(root, a.action, a.me, a.paths, a.note, a.force)
+        if c == "worktree":
+            return cmd_worktree(root, a.action, a.me, a.base)
+        if c == "graph":
+            return _graph().cmd_graph(root, a, sys.modules[__name__])
+        if c == "progress":
+            sender = _require(root, a.me)
+            _touch(root, sender)
+            return cmd_progress(root / "PROGRESS.md", sender=sender, body=_body(a), task=a.task, status=a.status, commit=a.commit)
+        if c == "progress-log":
+            return cmd_progress_log(root / "PROGRESS.md", sender=a.sender, task=a.task, tail=a.tail)
+        if c == "serve":
+            return cmd_serve(root, a.port)
+        if c == "app":
+            return _app().run_app(root, a.port, window=not a.no_window)
+        if c == "activity":
+            return _activity().cmd_activity(root, a.agent, a.tool, a.n, a.follow, a.json, a.prune)
+        if c == "watch":
+            return _activity().cmd_watch(root, a.action)
+        raise AstError(f"unknown command {c}")
+    except AstError as e:
+        sys.stderr.write(f"[wrn] {e}\n")
+        return e.code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
