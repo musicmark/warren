@@ -320,7 +320,8 @@ def _current_session_id() -> str | None:
 
 
 def _is_agent_env() -> bool:
-    if os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or os.environ.get("ANTIGRAVITY_AGENT"):
+    if os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or os.environ.get("ANTIGRAVITY_AGENT") \
+            or os.environ.get("WARREN_MCP"):
         return True
     ast_agent = (_env("AGENT") or "").strip()
     return bool(ast_agent and ast_agent != USER)
@@ -897,6 +898,8 @@ def cmd_review(root: Path, a: argparse.Namespace) -> int:
     _touch(root, me)
     _forbid_helper(root, me, f"review {act}")
     if act == "request":
+        if a.commit and a.commit.startswith("-"):  # it reaches `git diff-tree`: never let it become an option
+            raise AstError(f"invalid --commit {a.commit!r}")
         reviewers = _recipients(root, me, a.to)
         body = _body(a, required=False).rstrip()
         if a.commit and (root / "graph.db").exists():
@@ -1305,6 +1308,8 @@ def cmd_worktree(root: Path, action: str, me: str | None, base: str) -> int:
         if path.exists():
             print(f"[wrn] worktree already at {path} (branch {branch})")
             return 0
+        if base.startswith("-"):  # passed to `git worktree add`: never let it become an option
+            raise AstError(f"invalid --base {base!r}")
         has_branch = _git(repo, "rev-parse", "--verify", "--quiet", branch).returncode == 0
         args = ["worktree", "add", str(path), branch] if has_branch else ["worktree", "add", "-b", branch, str(path), base]
         r = _git(repo, *args)
@@ -1647,13 +1652,29 @@ def _make_server(root: Path, port: int):
             pass
 
         def _ok_request(self, t: str | None) -> bool:
-            host = (self.headers.get("Host") or "").split(":")[0]
-            return host in ("127.0.0.1", "localhost") and t is not None and secrets.compare_digest(t, token)
+            # Host check defeats DNS rebinding (an attacker's name resolving to 127.0.0.1); the token defeats CSRF
+            # and other local pages. Compare bytes: compare_digest raises on non-ASCII str.
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0].lower()
+            origin = self.headers.get("Origin")  # browsers send it on cross-site POST/fetch: only our own page may call
+            port = self.server.server_address[1]
+            if origin is not None and origin.lower() not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+                return False
+            return host in ("127.0.0.1", "localhost") and t is not None and \
+                secrets.compare_digest(t.encode("utf-8"), token.encode("utf-8"))
 
         def _send(self, code: int, body: str, ctype: str = "text/plain; charset=utf-8") -> None:
+            headers = {"Content-Type": ctype, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+                       "Cache-Control": "no-store", "X-Frame-Options": "DENY"}
+            if ctype.startswith("text/html"):  # only our own inline script may run; nothing loads from elsewhere
+                nonce = secrets.token_urlsafe(16)
+                body = body.replace("<script>", f'<script nonce="{nonce}">')
+                headers["Content-Security-Policy"] = (
+                    f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src data:; "
+                    "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
             data = body.encode("utf-8")
             self.send_response(code)
-            self.send_header("Content-Type", ctype)
+            for k, v in headers.items():
+                self.send_header(k, v)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -1738,7 +1759,8 @@ def _mcp_inspect(args: list[str]) -> tuple[str | None, bool]:
             ns = build_parser().parse_args(args)
     except SystemExit:
         return None, False
-    if ns.command in ("mcp", "serve", "app", "watch", "shell"):
+    # long-running servers, arbitrary shell, the API-key helper, and editing the user's agent configs stay with the user
+    if ns.command in ("mcp", "serve", "app", "watch", "shell", "helper", "hook-install"):
         return "not available over MCP", False
     if ns.command == "log" and ns.follow:
         return "log --follow is not available over MCP", False
@@ -1753,6 +1775,7 @@ def _mcp_inspect(args: list[str]) -> tuple[str | None, bool]:
 def cmd_mcp(root_hint: Path | None) -> int:
     """Minimal MCP stdio server exposing one tool, `warren`, that runs any wrn subcommand."""
     real_in, real_out = sys.stdin, sys.stdout
+    os.environ["WARREN_MCP"] = "1"  # every MCP caller is an agent: never let it act as the human user
     reply_lock = threading.Lock()
     workers: list[threading.Thread] = []
     script_path = str(Path(__file__).resolve())
@@ -1789,6 +1812,8 @@ def cmd_mcp(root_hint: Path | None) -> int:
             req = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if not isinstance(req, dict):
+            continue
         method, mid = req.get("method"), req.get("id")
         if mid is None:
             continue  # notification
@@ -1798,15 +1823,21 @@ def cmd_mcp(root_hint: Path | None) -> int:
         elif method == "tools/list":
             reply(mid, {"tools": [tool]})
         elif method == "tools/call":
-            params = req.get("params", {})
-            args = [str(x) for x in params.get("arguments", {}).get("args", [])]
+            params = req.get("params") if isinstance(req.get("params"), dict) else {}
+            arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+            raw_args = arguments.get("args", [])
+            if not isinstance(raw_args, list):
+                reply(mid, {"content": [{"type": "text", "text": "args must be an array of strings"}], "isError": True})
+                continue
+            args = [str(x) for x in raw_args]
             if root_hint:
                 args = ["--dir", str(root_hint), *args]
             reject, blocking = _mcp_inspect(args)
             if reject:
                 reply(mid, {"content": [{"type": "text", "text": reject}], "isError": True})
                 continue
-            stdin_text = params.get("arguments", {}).get("stdin", "")
+            stdin_text = arguments.get("stdin", "")
+            stdin_text = stdin_text if isinstance(stdin_text, str) else ""
             if blocking:
                 t = threading.Thread(target=run_blocking, args=(mid, args, stdin_text), daemon=True)
                 workers.append(t)
