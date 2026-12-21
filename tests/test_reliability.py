@@ -2,7 +2,7 @@
 
 Many real processes hammer one tunnel at once (send, claim, check, task add) and we check the invariants:
 unique message ids, nothing lost, each task claimed by exactly one agent, every JSON file parses, no tracebacks.
-Run: python -m pytest -q test_stress.py
+Run: python -m pytest -q tests/test_reliability.py
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent.parent  # repo root (warren.py)
 SCRIPT = HERE / "warren.py"
 ENV = {
     **{k: v for k, v in os.environ.items() if not k.startswith(("AST_", "WARREN_", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_"))},
@@ -259,3 +259,12 @@ def test_long_windows_path(tmp_path: Path) -> None:
     assert _run(deep, "join", "a1").returncode == 0
     r = _run(deep, "send", "--from", "a1", "--to", "user", "--body", "deep")
     assert r.returncode == 0, r.stderr
+
+
+def test_hook_install_refuses_to_overwrite_a_corrupt_settings_file(tmp_path: Path) -> None:
+    settings = tmp_path / "settings.json"
+    settings.write_text('{"model": "x", // a comment makes this invalid JSON\n}', encoding="utf-8")
+    before = settings.read_bytes()
+    r = _run(tmp_path, "hook-install", "--settings", str(settings))
+    assert r.returncode != 0 and "not valid JSON" in r.stderr and "Traceback" not in r.stderr, r.stderr
+    assert settings.read_bytes() == before

@@ -632,7 +632,8 @@ def _warn_once(key: str, msg: str) -> None:
 
 def _read_json(path: Path, default=None):
     """Missing → default. Torn / corrupt / non-UTF-8 → default plus one warning: one bad file must never crash a
-    whole command (every writer goes through _write_text, so this only happens after a crash or a hand edit)."""
+    whole command (every writer goes through _write_text, so this only happens after a crash or a hand edit).
+    (Agent settings files we rewrite but do not own are read by warren_activity._load_obj, which refuses instead.)"""
     try:
         data = _win_retry(lambda: _read_bytes(path))
     except FileNotFoundError:
