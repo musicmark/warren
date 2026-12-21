@@ -47,7 +47,7 @@ def test_links_into_docs_and_skill_resolve(doc: Path) -> None:
     text = doc.read_text(encoding="utf-8")
     bad = []
     for target in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", text):
-        if "://" in target or target.startswith("mailto:") or "/img/" in target:  # screenshots come from agent/app
+        if "://" in target or target.startswith("mailto:"):
             continue
         path = (doc.parent / target).resolve()
         # repo files owned elsewhere (LICENSE, SECURITY.md, pyproject.toml) are checked by their owners' tests
