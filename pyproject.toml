@@ -1,0 +1,67 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "warren"
+dynamic = ["version"]
+description = "Local-file collaboration for many coding agents and their user: messages, tasks, reviews, debates, locks, worktrees and a shared code graph."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Warren contributors" }]
+keywords = ["agents", "multi-agent", "coding-agents", "claude-code", "gemini", "collaboration", "cli", "mcp"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development",
+    "Topic :: Utilities",
+]
+# No runtime dependencies: Warren is stdlib-only on purpose.
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/musicmark0908/warren"
+Source = "https://github.com/musicmark0908/warren"
+Issues = "https://github.com/musicmark0908/warren/issues"
+Changelog = "https://github.com/musicmark0908/warren/blob/main/CHANGELOG.md"
+
+[project.scripts]
+wrn = "warren:main"
+ast = "warren:main"  # pre-rename name (Agent Social Tunnel); same program
+
+[tool.setuptools]
+# Flat single-file modules, so `python warren.py ...` keeps working straight from a checkout.
+py-modules = [
+    "warren",
+    "warren_activity",
+    "warren_app",
+    "warren_graph",
+    "warren_helper",
+    "agent_social_tunnel",
+]
+include-package-data = false
+
+[tool.setuptools.dynamic]
+version = { attr = "warren.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["."]
+python_files = ["test_*.py"]
+addopts = "-ra"
+norecursedirs = [".git", ".warren", ".ast", "build", "dist", "*.egg-info", "worktrees", ".venv", "venv"]

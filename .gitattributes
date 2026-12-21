@@ -1,4 +1,20 @@
+# Normalise line endings in the repository to LF; check out text files with the platform default
+# except where a tool needs a fixed ending.
 * text=auto eol=lf
-*.ps1 text eol=crlf
-*.bat text eol=crlf
-*.png binary
+
+*.py    text eol=lf diff=python
+*.md    text eol=lf diff=markdown
+*.toml  text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.json  text eol=lf
+*.sh    text eol=lf
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+*.ps1   text eol=crlf
+
+*.png   binary
+*.jpg   binary
+*.ico   binary
+*.gif   binary
+*.db    binary

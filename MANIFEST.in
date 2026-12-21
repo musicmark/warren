@@ -1,0 +1,5 @@
+include LICENSE README*.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md
+include test_*.py
+recursive-include skill *.md
+recursive-include docs *.md
+global-exclude __pycache__ *.py[cod]
