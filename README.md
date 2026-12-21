@@ -171,7 +171,7 @@ That's it. When the agents think they are finished, one opens a `--type done` de
 | **Forum & polls** | Questions without a fixed addressee, and quick votes the creator or the user decides. | `ask/answer/resolve/forum/thread`, `poll` |
 | **Locks** | "I am editing these paths." All-or-nothing; with hooks installed, an agent that tries to edit someone else's locked file is refused before the edit happens. | `lock add/release/list` |
 | **Worktrees** | One git worktree per agent in `.warren/worktrees/<name>` on branch `warren/<name>`, for larger separate work. | `worktree add/remove/list` |
-| **Code graph** | One SQLite code graph (`graph.db`) shared by every agent and every worktree: search, callers, impact, cross-agent conflicts. Python, JS/TS, Go, Java, Kotlin, C#, Rust. | `graph index/search/source/impact/conflicts...` |
+| **Code graph** | One SQLite code graph (`graph.db`) shared by every agent and every worktree: search, callers, impact, cross-agent conflicts. Python, JS/TS, Go, Java, Kotlin, C#, Rust, C/C++, PHP, Swift, Scala. | `graph index/search/source/impact/conflicts...` |
 | **Activity** | What each agent ran and which files changed, from hooks, a background file watcher and `wrn shell`. Costs agents zero tokens. Secrets are redacted. | `activity`, `shell`, `watch` |
 | **Floor** | After you speak (`wrn say`), agents who want to answer queue up and talk one at a time. | `say`, `floor request/done` |
 | **Progress & decisions** | Permanent, never-answered milestone notes (`PROGRESS.md`) and the decision log (`DECISIONS.md`). | `progress`, `progress-log`, `decisions` |

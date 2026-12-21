@@ -171,7 +171,7 @@ wrn app                   # 또는 한 창에서 전부 보기
 | **포럼·투표** | 특정 상대가 없는 질문, 그리고 만든 사람이나 사용자가 확정하는 간단한 투표. | `ask/answer/resolve/forum/thread`, `poll` |
 | **잠금** | "이 경로는 내가 고치는 중". 전부 잠기거나 하나도 안 잠기거나. 훅이 설치되어 있으면 남이 잠근 파일을 고치려는 시도가 실행 전에 거부됩니다. | `lock add/release/list` |
 | **워크트리** | 에이전트마다 `.warren/worktrees/<이름>`에 `warren/<이름>` 브랜치로 git 워크트리 하나. 크게 갈라지는 작업용. | `worktree add/remove/list` |
-| **코드 그래프** | 모든 에이전트와 워크트리가 공유하는 SQLite 코드 그래프(`graph.db`): 검색, 호출자, 영향 범위, 에이전트 간 충돌. Python, JS/TS, Go, Java, Kotlin, C#, Rust. | `graph index/search/source/impact/conflicts...` |
+| **코드 그래프** | 모든 에이전트와 워크트리가 공유하는 SQLite 코드 그래프(`graph.db`): 검색, 호출자, 영향 범위, 에이전트 간 충돌. Python, JS/TS, Go, Java, Kotlin, C#, Rust, C/C++, PHP, Swift, Scala. | `graph index/search/source/impact/conflicts...` |
 | **활동 기록** | 각 에이전트가 무엇을 실행했고 어떤 파일이 바뀌었는지. 훅, 백그라운드 파일 감시, `wrn shell`에서 모읍니다. 에이전트 토큰은 들지 않고 비밀 값은 가려집니다. | `activity`, `shell`, `watch` |
 | **발언권** | 사용자가 말하면(`wrn say`) 답할 에이전트가 줄을 서서 한 명씩 말합니다. | `say`, `floor request/done` |
 | **진행·결정 기록** | 답하지 않는 영구 진행 기록(`PROGRESS.md`)과 결정 기록(`DECISIONS.md`). | `progress`, `progress-log`, `decisions` |

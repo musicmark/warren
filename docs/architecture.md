@@ -193,11 +193,42 @@ On Windows it is started without a console window.
 ## Code graph
 
 `graph.db` (SQLite in WAL mode) is shared by every agent. Parse results are keyed by the git blob id of the file
-content, so identical files in several worktrees are parsed once. Each worktree is a *view*; an agent's changes
-are the files whose blob differs from the base view. Views are refreshed incrementally before every query, one
-writer at a time (`graph.lock`). Python is parsed with the standard-library `ast` module; JS/TS, Go, Java, Kotlin,
-C# and Rust use a comment- and string-aware scanner. Calls are resolved by name, and results say when a name has
-several definitions.
+content (the same id `git hash-object` gives, so `core.autocrlf` checkouts are fine), so a file that is identical in
+several worktrees is parsed once. Each worktree is a *view*; an agent's changes are the files whose blob differs
+from the base view. `graph.db` is a cache: deleting it is safe, and a corrupt one is moved to `graph.db.corrupt` and
+rebuilt.
+
+**Languages.**
+
+- Python (`.py`, `.pyi`) is parsed with the standard-library `ast` module: exact definitions, calls, imports,
+  decorators and base classes.
+- A comment- and string-aware pattern scanner handles JavaScript/TypeScript (`.js .jsx .mjs .cjs .ts .tsx .mts
+  .cts`), Go, Java, Kotlin (`.kt .kts`), C#, Rust, C/C++ (`.c .h .cc .cpp .cxx .hh .hpp .hxx`), PHP, Swift and
+  Scala (`.scala .sc`).
+- Not indexed: Ruby, Lua, shell, Vue/Svelte single-file components, and anything else.
+
+**What it knows.** Functions, methods, classes, structs, interfaces and traits (Rust `impl` and Swift extension
+methods are qualified by their type), with line ranges and signatures; calls, instantiation, extends/implements and
+imports.
+
+**Freshness.** `wrn graph index` builds it once (about 3 seconds per 1000 files, cold). After that every query
+re-checks files by modification time and size (around 0.1 s for a 3000-file repository) and re-parses only what
+changed, in the base checkout and in every agent worktree, so nobody has to remember to sync. One writer at a time
+(`graph.lock`); readers never wait.
+
+**Limits** (by design: fast, stdlib-only, no type checker):
+
+- References are matched by *name*. When several definitions share a name, `callers`, `impact` and review notes say
+  so, and results may include calls to the other ones. Methods only match calls with a receiver (`obj.m()`,
+  `self.m()`) or calls from the same class.
+- Scanned languages: no macro expansion (C/C++), no generated code, calls inside template-literal `${}` are not
+  seen, GNU-style C definitions with the return type on its own line are missed, Scala 3 indentation syntax is not
+  understood, and a regex literal containing a quote or backtick can hide the rest of that line.
+- Files over 1 MB, git submodules, `node_modules` and vendor folders are skipped. In a git checkout the file list
+  is what git tracks plus untracked files that are not ignored; outside git, `build`, `dist`, `target`, `bin`,
+  `obj`, virtualenvs and dot-directories are skipped too.
+- A file that does not parse (for example Python syntax newer than the running interpreter) is listed by
+  `wrn graph stats` and has no symbols.
 
 ## Dashboard server
 
