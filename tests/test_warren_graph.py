@@ -1,12 +1,18 @@
-"""Unit tests for warren_graph.py (wrn graph): extraction, indexing, queries. End-to-end CLI tests live in test_warren.py."""
+"""Unit tests for warren_graph.py (wrn graph): extraction, indexing, queries. End-to-end CLI tests live in test_warren.py and test_graph_extra.py."""
 from __future__ import annotations
 
+import os
+import sqlite3
+import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+from wrnlib import ROOT, git, wrn
+
+sys.path.insert(0, str(ROOT))
 import warren_graph as g  # noqa: E402
 
 
@@ -79,26 +85,6 @@ def test_new_extensions_are_indexed(ext: str, lang: str) -> None:
 
 
 # ── indexing and CLI behaviour (runs warren.py in a throwaway repo) ──────────
-
-import os  # noqa: E402
-import sqlite3  # noqa: E402
-import subprocess  # noqa: E402
-import threading  # noqa: E402
-
-SCRIPT = Path(__file__).resolve().parent / "warren.py"
-ENV = {**{k: v for k, v in os.environ.items() if not k.startswith(("AST_", "WARREN_", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_"))},
-       "PYTHONUTF8": "1", "WARREN_NO_WATCH": "1"}
-
-
-def wrn(cwd: Path, *args: str, env: dict | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", check=False, timeout=60, env={**ENV, **(env or {})})
-
-
-def git(cwd: Path, *args: str) -> str:
-    return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=cwd, capture_output=True,
-                          text=True, encoding="utf-8", check=True).stdout.strip()
-
 
 def rows(repo: Path, sql: str, *args) -> list[tuple]:
     conn = sqlite3.connect(str(repo / ".warren" / "graph.db"))

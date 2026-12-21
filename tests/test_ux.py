@@ -2,26 +2,18 @@
 from __future__ import annotations
 
 import json
-import os
-import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = ROOT / "warren.py"
-CLEAN_ENV = {
-    **{k: v for k, v in os.environ.items() if not k.startswith(("AST_", "WARREN_", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_", "NO_COLOR", "FORCE_COLOR"))},
-    "PYTHONUTF8": "1",
-    "WARREN_NO_WATCH": "1",
-}
+from wrnlib import ROOT, wrn
 
 
-def wrn(cwd: Path, *args: str, input_text: str | None = None, env: dict | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=cwd, input=input_text, capture_output=True,
-                          text=True, encoding="utf-8", errors="replace", check=False, timeout=30,
-                          env={**CLEAN_ENV, **(env or {})})
+@pytest.fixture(autouse=True)
+def _english(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests check the default (English) text; conftest sets WARREN_LANG=ko for older tests."""
+    monkeypatch.delenv("WARREN_LANG", raising=False)
 
 
 @pytest.fixture()

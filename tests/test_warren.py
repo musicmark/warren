@@ -1,4 +1,4 @@
-"""Tests for Warren (wrn, formerly ast). Run: python3 -m pytest -q test_warren.py"""
+"""Tests for Warren (wrn, formerly ast). Run: python -m pytest -q"""
 from __future__ import annotations
 
 import json
@@ -11,34 +11,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parent / "warren.py"
-
-
-CLEAN_ENV = {
-    **{k: v for k, v in os.environ.items() if not k.startswith(("AST_", "WARREN_", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_"))},
-    "PYTHONUTF8": "1",
-    "WARREN_NO_WATCH": "1",  # `join` would otherwise start a background file watcher per test project
-    "WARREN_LANG": "ko",  # the older assertions check Korean output; language tests pass WARREN_LANG themselves
-}
-
-
-def wrn(cwd: Path, *args: str, input_text: str | None = None, timeout: float = 15,
-        env: dict | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=cwd, input=input_text,
-                          capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          check=False, timeout=timeout, env={**CLEAN_ENV, **(env or {})})
-
-
-@pytest.fixture()
-def proj(tmp_path: Path) -> Path:
-    assert wrn(tmp_path, "setup").returncode == 0
-    for name, kind in (("claude", "claude"), ("gemini", "gemini"), ("codex", "codex")):
-        assert wrn(tmp_path, "join", name, "--kind", kind, "--role", f"{name} role").returncode == 0
-    return tmp_path
-
-
-def box(proj: Path, agent: str) -> list[dict]:
-    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted((proj / ".warren" / "mail" / agent).glob("*.json"))]
+from wrnlib import FORCE_SUBPROCESS, LEGACY_SCRIPT, SCRIPT, box, clean_env, sibling, until, wrn
 
 
 def test_no_tunnel_and_unregistered_are_rejected(tmp_path: Path, proj: Path) -> None:
@@ -93,11 +66,10 @@ def test_say_and_floor_queue_one_speaker_at_a_time(proj: Path) -> None:
         assert "[user] user" in wrn(proj, "wait", "--for", a, "--timeout", "2").stdout
 
     procs = {a: subprocess.Popen([sys.executable, str(SCRIPT), "floor", "request", "--for", a, "--timeout", "10"],
-                                 cwd=proj, env=CLEAN_ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 cwd=proj, env=clean_env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  text=True, encoding="utf-8", errors="replace")
              for a in ("claude", "gemini", "codex")}
-    time.sleep(0.8)
-    queue = json.loads((proj / ".warren" / "floor.json").read_text(encoding="utf-8"))["queue"]
+    queue = until(lambda: len(q := json.loads((proj / ".warren" / "floor.json").read_text(encoding="utf-8"))["queue"]) == 3 and q)
     assert sorted(queue) == ["claude", "codex", "gemini"]
     head, second, third = queue
     assert procs[head].wait(timeout=5) == 0
@@ -218,10 +190,9 @@ def test_claude_hook_injects_mail_and_holds_stop_during_debate(proj: Path) -> No
     wrn(proj, "debate", "agree", "1", env=sess)
     assert "wrn wait" in json.loads(hook("Stop"))["reason"]  # agreed but not listening
     hook("PostToolUse")  # drain debate notices so the waiter keeps waiting
-    w = subprocess.Popen([sys.executable, str(SCRIPT), "wait", "--for", "claude-2", "--timeout", "10"], cwd=proj, env=CLEAN_ENV)
+    w = subprocess.Popen([sys.executable, str(SCRIPT), "wait", "--for", "claude-2", "--timeout", "10"], cwd=proj, env=clean_env())
     try:
-        time.sleep(0.5)
-        assert hook("Stop") == ""  # agreed and listening → may end the turn
+        assert until(lambda: hook("Stop") == "")  # agreed and listening → may end the turn
     finally:
         w.kill()
 
@@ -305,7 +276,7 @@ def test_dashboard_requires_token_and_can_say(proj: Path) -> None:
     import urllib.error
     import urllib.parse
     import urllib.request
-    srv = subprocess.Popen([sys.executable, str(SCRIPT), "serve", "--port", "0"], cwd=proj, env=CLEAN_ENV,
+    srv = subprocess.Popen([sys.executable, str(SCRIPT), "serve", "--port", "0"], cwd=proj, env=clean_env(),
                            stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     try:
         url = srv.stdout.readline().split()[2]
@@ -339,7 +310,7 @@ def test_mcp_server_runs_commands(proj: Path) -> None:
 def test_hook_install_idempotent_without_ast_in_path(tmp_path: Path) -> None:
     settings = tmp_path / "settings.json"
     settings.write_text(json.dumps({"theme": "auto"}), encoding="utf-8")
-    no_ast_env = {**CLEAN_ENV, "PATH": "" if os.name == "nt" else "/usr/bin:/bin", "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    no_ast_env = {"PATH": "" if os.name == "nt" else "/usr/bin:/bin", "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
     for _ in range(2):
         r = wrn(tmp_path, "hook-install", "--settings", str(settings), env=no_ast_env)
         assert r.returncode == 0
@@ -396,11 +367,11 @@ def test_antigravity_session_and_user_impersonation_guard(proj: Path) -> None:
 
 def test_wait_flock_multi_waiter_and_sigkill(proj: Path) -> None:
     wrn(proj, "check", "--for", "gemini")
-    p1 = subprocess.Popen([sys.executable, str(SCRIPT), "wait", "--for", "gemini", "--timeout", "15"], cwd=proj, env=CLEAN_ENV)
-    p2 = subprocess.Popen([sys.executable, str(SCRIPT), "wait", "--for", "gemini", "--timeout", "15"], cwd=proj, env=CLEAN_ENV)
+    p1 = subprocess.Popen([sys.executable, str(SCRIPT), "wait", "--for", "gemini", "--timeout", "15"], cwd=proj, env=clean_env())
+    p2 = subprocess.Popen([sys.executable, str(SCRIPT), "wait", "--for", "gemini", "--timeout", "15"], cwd=proj, env=clean_env())
     try:
-        time.sleep(0.5)
-        assert "waiting" in [l for l in wrn(proj, "agents").stdout.splitlines() if l.startswith("gemini")][0]
+        gemini_line = lambda: [l for l in wrn(proj, "agents").stdout.splitlines() if l.startswith("gemini")][0]
+        assert until(lambda: "waiting" in gemini_line())
         p1.kill()
         p1.wait(timeout=5)
         assert "waiting" in [l for l in wrn(proj, "agents").stdout.splitlines() if l.startswith("gemini")][0]
@@ -490,7 +461,7 @@ def test_status_readonly_and_dashboard_concurrent_safe(proj: Path) -> None:
     wrn(proj, "check", "--for", "gemini")
     (proj / ".warren" / "config.json").write_text(json.dumps({"stale_minutes": 120}))
 
-    srv = subprocess.Popen([sys.executable, str(SCRIPT), "serve", "--port", "0"], cwd=proj, env=CLEAN_ENV,
+    srv = subprocess.Popen([sys.executable, str(SCRIPT), "serve", "--port", "0"], cwd=proj, env=clean_env(),
                            stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     try:
         url = srv.stdout.readline().split()[2]
@@ -519,7 +490,7 @@ def test_status_readonly_and_dashboard_concurrent_safe(proj: Path) -> None:
 
 def test_mcp_guards_and_nonblocking_wait(proj: Path) -> None:
     wrn(proj, "check", "--for", "gemini")
-    p = subprocess.Popen([sys.executable, str(SCRIPT), "mcp"], cwd=proj, env=CLEAN_ENV,
+    p = subprocess.Popen([sys.executable, str(SCRIPT), "mcp"], cwd=proj, env=clean_env(),
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     try:
         def send_req(obj: dict) -> None:
@@ -612,9 +583,12 @@ def test_graph_queries_python_and_ts(graph_repo: Path) -> None:
     assert r.returncode == 2 and "찾지 못했어요" in r.stderr
 
 
-def test_graph_refreshes_changed_files_without_reindex(graph_repo: Path) -> None:
+def test_graph_refreshes_changed_files_without_reindex(graph_repo: Path, monkeypatch) -> None:
     assert wrn(graph_repo, "graph", "index").returncode == 0
-    time.sleep(2.1)  # past the refresh throttle
+    if FORCE_SUBPROCESS:
+        time.sleep(2.1)  # past the refresh throttle
+    else:
+        monkeypatch.setattr(sibling("warren_graph"), "REFRESH_THROTTLE_SEC", 0.0)
     (graph_repo / "cli.py").write_text("from config import parse_config\n\ndef cli():\n    parse_config('x')\n", encoding="utf-8")
     assert "cli.py:4  cli" in wrn(graph_repo, "graph", "callers", "parse_config").stdout
 
@@ -662,9 +636,6 @@ def test_graph_review_request_lists_impact(graph_repo: Path) -> None:
 
 # ── compatibility with the pre-rename name (Agent Social Tunnel / ast) ───────
 
-LEGACY_SCRIPT = Path(__file__).resolve().parent / "agent_social_tunnel.py"
-
-
 def test_new_name_defaults(tmp_path: Path) -> None:
     assert wrn(tmp_path, "setup").returncode == 0
     assert (tmp_path / ".warren" / ".lock").exists() and not (tmp_path / ".ast").exists()
@@ -681,7 +652,7 @@ def test_legacy_tunnel_env_and_entry_point_still_work(tmp_path: Path) -> None:
     sub = tmp_path / "pkg" / "deep"
     sub.mkdir(parents=True)
     r = subprocess.run([sys.executable, str(LEGACY_SCRIPT), "join", "claude", "--kind", "claude"], cwd=sub, capture_output=True,
-                       text=True, encoding="utf-8", env=CLEAN_ENV, check=False)
+                       text=True, encoding="utf-8", env=clean_env(), check=False)
     assert r.returncode == 0, r.stderr
     assert (tmp_path / ".ast" / "agents" / "claude.json").exists()
     assert wrn(sub, "join", "gemini").returncode == 0
@@ -833,7 +804,7 @@ def test_watcher_attributes_changes(proj: Path) -> None:
     subprocess.run(["git", "init", "-q"], cwd=proj, check=True)
     (proj / "base.txt").write_text("0", encoding="utf-8")
     env = {"WARREN_NO_WATCH": ""}
-    w = subprocess.Popen([sys.executable, str(SCRIPT), "watch", "run"], cwd=proj, env={**CLEAN_ENV, **env})
+    w = subprocess.Popen([sys.executable, str(SCRIPT), "watch", "run"], cwd=proj, env=clean_env(env))
     try:
         for _ in range(50):
             if "running" in wrn(proj, "watch", "status").stdout:
@@ -907,7 +878,7 @@ def test_app_state_send_and_inbox(proj: Path) -> None:
     import urllib.request
     wrn(proj, "send", "--from", "codex", "--to", "user", "--body", "질문 있어요")
     wrn(proj, "task", "add", "화면", "--from", "gemini", "--priority", "high")
-    srv = subprocess.Popen([sys.executable, str(SCRIPT), "app", "--no-window", "--port", "0"], cwd=proj, env=CLEAN_ENV,
+    srv = subprocess.Popen([sys.executable, str(SCRIPT), "app", "--no-window", "--port", "0"], cwd=proj, env=clean_env(),
                            stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     try:
         url = srv.stdout.readline().split()[3]
@@ -1035,106 +1006,3 @@ def test_windows_children_get_no_console_window(monkeypatch, tmp_path: Path) -> 
         assert flags & 0x08000000 and not flags & 0x00000008  # CREATE_NO_WINDOW, not DETACHED_PROCESS
     else:
         assert act.NO_WINDOW == {} and calls[0]["start_new_session"]
-
-
-# ── language (English default, Korean first-class) ────────────────────────────
-
-def _hangul(text: str) -> bool:
-    return any("\uac00" <= ch <= "\ud7a3" for ch in text)
-
-
-def test_english_is_the_default_language(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setitem(CLEAN_ENV, "WARREN_LANG", "")  # unset: the default applies
-    assert wrn(tmp_path, "setup").returncode == 0
-    proto = (tmp_path / ".warren" / "PROTOCOL.md").read_text(encoding="utf-8")
-    assert proto.startswith("# Warren rules") and not _hangul(proto)
-    rule = wrn(tmp_path, "rule", "--for", "claude").stdout
-    assert "You are **claude**" in rule and not _hangul(rule)
-    wrn(tmp_path, "join", "claude")
-    wrn(tmp_path, "join", "gemini")
-    assert any("gemini (" in m["body"] and "joined" in m["body"] for m in box(tmp_path, "claude"))
-    r = wrn(tmp_path, "send", "--from", "claude", "--to", "all", "--kind", "done", "--body", "x")
-    assert r.returncode == 2 and "End the session through a debate" in r.stderr
-    wrn(tmp_path, "debate", "open", "Done", "--from", "claude", "--type", "done", "--body", "all green")
-    out = wrn(tmp_path, "debate", "show", "1").stdout
-    assert "stance needed" in out and not _hangul(out)
-    for name in ("claude", "gemini"):
-        assert not any(_hangul(m["body"]) for m in box(tmp_path, name))
-
-
-def test_korean_via_setup_flag_env_and_existing_protocol(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setitem(CLEAN_ENV, "WARREN_LANG", "")
-    ko = tmp_path / "ko"
-    ko.mkdir()
-    assert wrn(ko, "setup", "--lang", "ko").returncode == 0
-    assert json.loads((ko / ".warren" / "config.json").read_text(encoding="utf-8"))["lang"] == "ko"
-    assert "# Warren 규칙" in (ko / ".warren" / "PROTOCOL.md").read_text(encoding="utf-8")
-    wrn(ko, "join", "claude")
-    wrn(ko, "join", "gemini")
-    assert any("gemini(" in m["body"] and "합류" in m["body"] for m in box(ko, "claude"))
-    assert "당신은 **claude**" in wrn(ko, "rule", "--for", "claude").stdout
-    # $WARREN_LANG wins over config for one process; the stored PROTOCOL.md is what `rule` prints
-    r = wrn(ko, "send", "--from", "claude", "--to", "all", "--kind", "done", "--body", "x", env={"WARREN_LANG": "en"})
-    assert "End the session through a debate" in r.stderr
-    # switching an untouched stock PROTOCOL.md to the other language; edited ones are kept
-    assert wrn(ko, "setup", "--lang", "en").returncode == 0
-    assert (ko / ".warren" / "PROTOCOL.md").read_text(encoding="utf-8").startswith("# Warren rules")
-    (ko / ".warren" / "PROTOCOL.md").write_text("# Warren rules\n\nproject edit\n", encoding="utf-8")
-    assert "PROTOCOL.md" in wrn(ko, "setup", "--lang", "ko").stdout  # told that it was kept
-    assert "project edit" in (ko / ".warren" / "PROTOCOL.md").read_text(encoding="utf-8")
-
-    # a tunnel made before i18n: Korean PROTOCOL.md, no "lang" in config → stays Korean
-    old = tmp_path / "old"
-    old.mkdir()
-    assert wrn(old, "setup", env={"WARREN_LANG": "ko"}).returncode == 0
-    assert not (old / ".warren" / "config.json").exists()  # nothing stored: only PROTOCOL.md says Korean
-    wrn(old, "join", "x")
-    r = wrn(old, "send", "--from", "x", "--to", "all", "--kind", "done", "--body", "x")
-    assert "종료 합의는 토론으로" in r.stderr
-    assert "End the session" in wrn(old, "send", "--from", "x", "--to", "all", "--kind", "done",
-                                                    "--body", "x", env={"AST_LANG": "en_US.UTF-8"}).stderr
-
-
-def test_language_api_in_process(tmp_path: Path, monkeypatch) -> None:
-    sys.path.insert(0, str(SCRIPT.parent))
-    import warren as W
-    monkeypatch.delenv("WARREN_LANG", raising=False)
-    monkeypatch.delenv("AST_LANG", raising=False)
-    try:
-        assert set(W.MESSAGES["en"]) == set(W.MESSAGES["ko"])  # every message exists in both languages
-        assert W.set_lang(None) == "en" and W.t("debate.agree") == "agrees"
-        W.add_messages({"en": {"x.hi": "hi {who}"}, "ko": {"x.hi": "안녕 {who}"}})
-        assert W.t("x.hi", who="a") == "hi a"
-        assert W.set_lang(None, "ko") == "ko" and W.t("x.hi", who="a") == "안녕 a"
-        assert W.t("x.only_key") == "x.only_key"
-        W.add_messages({"en": {"x.en_only": "fallback"}})
-        assert W.t("x.en_only") == "fallback"  # missing Korean falls back to English
-        monkeypatch.setenv("WARREN_LANG", "ko-KR")
-        assert W.set_lang(None) == "ko"
-        monkeypatch.setenv("WARREN_LANG", "fr")
-        assert W.set_lang(None) == "en"  # unknown → default
-        page = (W.set_lang(None, "ko"), W._page())[1]
-        assert 'lang="ko"' in page and "보내기" in page and "@@" not in page
-        assert "Send" in (W.set_lang(None, "en"), W._page())[1]
-    finally:
-        W.set_lang(None, "en")
-
-
-def test_activity_text_follows_the_language(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setitem(CLEAN_ENV, "WARREN_LANG", "")
-    env = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
-    en = wrn(tmp_path, "hook-install", "--list", env=env).stdout
-    assert "location" in en and "no hooks (stage 0" in en and not _hangul(en)
-    ko = wrn(tmp_path, "hook-install", "--list", env={**env, "WARREN_LANG": "ko"}).stdout
-    assert "위치" in ko and "훅 없음" in ko
-    r = wrn(tmp_path, "hook-install", "--kind", "aider", env=env)
-    assert r.returncode == 2 and "Aider has no tool hooks" in r.stderr and "stage 0" in r.stderr
-    assert wrn(tmp_path, "setup").returncode == 0
-    wrn(tmp_path, "join", "codex", "--kind", "codex")
-    wrn(tmp_path, "join", "gemini")
-    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
-    wrn(tmp_path, "lock", "add", "a.py", "--for", "gemini")
-    patch = "*** Begin Patch\n*** Update File: a.py\n@@\n-x = 1\n+x = 2\n*** End Patch"
-    r = _hook(tmp_path, "codex", {"hook_event_name": "PreToolUse", "session_id": "c1", "cwd": str(tmp_path),
-                                  "tool_name": "apply_patch", "tool_input": {"command": patch}})
-    assert "is locked by gemini" in json.loads(r.stdout)["hookSpecificOutput"]["permissionDecisionReason"]

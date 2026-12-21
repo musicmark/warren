@@ -376,7 +376,7 @@ def prune(root: Path, days: int) -> int:
         for line in lines:
             try:
                 ok = _epoch(json.loads(line).get("ts", "")) >= cutoff
-            except ValueError:
+            except (ValueError, AttributeError):  # corrupt or non-object line
                 ok = False
             keep.append(line) if ok else None
             removed += not ok

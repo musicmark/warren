@@ -2,27 +2,13 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = ROOT / "warren.py"
-CLEAN_ENV = {
-    **{k: v for k, v in os.environ.items() if not k.startswith(("AST_", "WARREN_", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_"))},
-    "PYTHONUTF8": "1",
-    "WARREN_NO_WATCH": "1",
-}
-
-
-def wrn(cwd: Path, *args: str, input_text: str | None = None, timeout: float = 15,
-        env: dict | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=cwd, input=input_text,
-                          capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          check=False, timeout=timeout, env={**CLEAN_ENV, **(env or {})})
+from wrnlib import SCRIPT, box, clean_env, wrn
 
 
 @pytest.fixture()
@@ -33,13 +19,10 @@ def proj(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def box(proj: Path, agent: str) -> list[dict]:
-    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted((proj / ".warren" / "mail" / agent).glob("*.json"))]
-
 def test_dashboard_security_headers_origin_and_host(proj: Path) -> None:
     import http.client
     import urllib.parse
-    srv = subprocess.Popen([sys.executable, str(SCRIPT), "serve", "--port", "0"], cwd=proj, env=CLEAN_ENV,
+    srv = subprocess.Popen([sys.executable, str(SCRIPT), "serve", "--port", "0"], cwd=proj, env=clean_env(),
                            stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     try:
         url = srv.stdout.readline().split()[2]
