@@ -5,14 +5,19 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
-import warren
-import warren_helper as H
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import warren  # noqa: E402
+import warren_helper as H  # noqa: E402
 
 FAKE_KEY = "test-key-0123456789abcdef"  # not a real key
 ENV_NAMES = [k for keys in H.SETTING_KEYS.values() for k in keys] + ["WARREN_HELPER_ENV", "APPDATA", "XDG_CONFIG_HOME"]
@@ -89,9 +94,9 @@ def cfg_for(url, **kw):
 
 
 def test_example_file_matches_template_and_has_no_key():
-    example = Path(__file__).with_name("helper.env.example").read_text(encoding="utf-8")
+    example = (ROOT / "helper.env.example").read_text(encoding="utf-8")
     assert example == H.ENV_TEMPLATE
-    assert H._parse_env_file(Path(__file__).with_name("helper.env.example"))["NVIDIA_API_KEY"] == ""
+    assert H._parse_env_file((ROOT / "helper.env.example"))["NVIDIA_API_KEY"] == ""
 
 
 def test_parse_env_file_quotes_export_comments(tmp_path):
