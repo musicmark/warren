@@ -61,7 +61,7 @@ include-package-data = false
 version = { attr = "warren.__version__" }
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "test_warren.py", "test_warren_graph.py"]  # root files move into tests/ with agent/tests
 python_files = ["test_*.py"]
 addopts = "-ra"
 norecursedirs = [".git", ".warren", ".ast", "build", "dist", "*.egg-info", "worktrees", ".venv", "venv"]
