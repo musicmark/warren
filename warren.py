@@ -83,6 +83,25 @@ if os.name == "nt":
     def _flock_release(fd: int) -> None:
         ov = _OVERLAPPED()
         _kernel32.UnlockFileEx(msvcrt.get_osfhandle(fd), 0, 1, 0, ctypes.byref(ov))
+
+    _kernel32.CreateFileW.argtypes = [
+        _wintypes.LPCWSTR, _wintypes.DWORD, _wintypes.DWORD, ctypes.c_void_p,
+        _wintypes.DWORD, _wintypes.DWORD, _wintypes.HANDLE,
+    ]
+    _kernel32.CreateFileW.restype = _wintypes.HANDLE
+
+    def _read_bytes(path: Path) -> bytes:
+        """Read a file opened with FILE_SHARE_DELETE, so a writer's os.replace() over it succeeds while we read.
+        (Python's open() omits that share flag, which makes replace-while-open fail with WinError 5.)"""
+        name = str(path)
+        if len(name) >= 240 and not name.startswith("\\\\"):  # long path: bypass MAX_PATH
+            name = "\\\\?\\" + os.path.abspath(name)
+        h = _kernel32.CreateFileW(name, 0x80000000, 0x7, None, 3, 0x80, None)  # GENERIC_READ, share all, OPEN_EXISTING
+        if h is None or h == _wintypes.HANDLE(-1).value:
+            err = ctypes.get_last_error()
+            raise ctypes.WinError(err) if err not in (2, 3) else FileNotFoundError(2, "No such file", str(path))
+        with open(msvcrt.open_osfhandle(h, os.O_RDONLY | os.O_BINARY), "rb") as fh:
+            return fh.read()
 else:
     import fcntl
 
@@ -92,6 +111,9 @@ else:
 
     def _flock_release(fd: int) -> None:
         fcntl.flock(fd, fcntl.LOCK_UN)
+
+    def _read_bytes(path: Path) -> bytes:
+        return path.read_bytes()
 
 if __name__ == "__main__":  # siblings that `import warren` share this module (and its language)
     sys.modules.setdefault("warren", sys.modules[__name__])
@@ -561,17 +583,28 @@ def now_iso() -> str:
 
 
 def _parse_iso(ts: str) -> datetime:
-    return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    """Our own stamps are '...Z' UTC; also accept offsets, fractions and naive (taken as UTC) from hand-edited files."""
+    try:
+        return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    except (TypeError, ValueError):
+        pass
+    try:
+        d = datetime.fromisoformat(str(ts).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return datetime.now(UTC)  # unreadable stamp: treat as "just now" rather than crash or reap
+    return d.replace(tzinfo=UTC) if d.tzinfo is None else d.astimezone(UTC)
 
 
-def _win_retry(fn):
-    for attempt in range(8):
+def _win_retry(fn, attempts: int = 25):
+    """Windows: os.replace / open can fail with PermissionError for a moment while another process (or a virus
+    scanner / indexer) has the file open. Back off and retry for about a second before giving up."""
+    for attempt in range(attempts):
         try:
             return fn()
         except PermissionError:
-            if os.name != "nt" or attempt == 7:
+            if os.name != "nt" or attempt == attempts - 1:
                 raise
-            time.sleep(0.005 * (attempt + 1))
+            time.sleep(min(0.002 * 2 ** attempt, 0.05))
 
 
 def _ensure_utf8_stdio() -> None:
@@ -585,19 +618,39 @@ def _ensure_utf8_stdio() -> None:
                 pass
 
 
+_WARNED: set[str] = set()
+
+
+def _warn_once(key: str, msg: str) -> None:
+    if key not in _WARNED:
+        _WARNED.add(key)
+        try:
+            sys.stderr.write(f"[wrn] warning: {msg}\n")
+        except Exception:
+            pass
+
+
 def _read_json(path: Path, default=None):
+    """Missing → default. Torn / corrupt / non-UTF-8 → default plus one warning: one bad file must never crash a
+    whole command (every writer goes through _write_text, so this only happens after a crash or a hand edit)."""
     try:
-        return json.loads(_win_retry(lambda: path.read_text(encoding="utf-8")))
+        data = _win_retry(lambda: _read_bytes(path))
     except FileNotFoundError:
+        return default
+    try:
+        return json.loads(data.decode("utf-8-sig"))
+    except ValueError as e:  # JSONDecodeError and UnicodeDecodeError are both ValueError
+        _warn_once(str(path), f"skipping unreadable {path} ({e.__class__.__name__}: {e})")
         return default
 
 
 def _write_text(path: Path, text: str) -> None:
+    """Atomic: write a sibling temp file, then os.replace() it over the target (readers see old or new, never half)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    with tmp.open("w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text)
     try:
+        with tmp.open("w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
         _win_retry(lambda: os.replace(tmp, path))
     except Exception:
         try:
@@ -611,15 +664,53 @@ def _write_json(path: Path, obj) -> None:
     _write_text(path, json.dumps(obj, ensure_ascii=False, indent=1))
 
 
+_LOCK_STATE = threading.local()
+LOCK_TIMEOUT_SEC = 60.0
+
+
 @contextmanager
 def _locked(root: Path):
-    # not re-entrant: never nest
-    root.mkdir(parents=True, exist_ok=True)
-    with open(root / ".lock", "a+b") as fh:
-        _flock_acquire(fh.fileno(), shared=False, nonblocking=False)
+    """The one tunnel-wide lock (flock on POSIX, LockFileEx on Windows) around every read-modify-write.
+
+    - Re-entrant per thread: a nested _locked() on the same tunnel is a no-op instead of a self-deadlock.
+    - Never stale: the OS drops the lock when its holder dies, so a crashed process cannot wedge the tunnel.
+    - Bounded: polls with backoff instead of blocking in the kernel, so Ctrl-C works while waiting and a hung
+      holder yields a clear error after $WARREN_LOCK_TIMEOUT seconds (default 60) instead of hanging forever.
+    """
+    key = os.path.normcase(os.path.abspath(root))
+    held = getattr(_LOCK_STATE, "held", None)
+    if held is None:
+        held = _LOCK_STATE.held = {}
+    if held.get(key):
+        held[key] += 1
         try:
             yield
         finally:
+            held[key] -= 1
+        return
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        timeout = float(_env("LOCK_TIMEOUT") or LOCK_TIMEOUT_SEC)
+    except ValueError:
+        timeout = LOCK_TIMEOUT_SEC
+    with open(root / ".lock", "a+b") as fh:
+        deadline = time.monotonic() + timeout
+        delay = 0.001
+        while True:
+            try:
+                _flock_acquire(fh.fileno(), shared=False, nonblocking=True)
+                break
+            except (BlockingIOError, PermissionError):  # PermissionError: some platforms report EACCES
+                if time.monotonic() >= deadline:
+                    raise AstError(f"tunnel is busy: could not lock {root / '.lock'} within {timeout:g}s "
+                                   "(another wrn process is stuck holding it?)", EXIT_CONFLICT)
+                time.sleep(delay)
+                delay = min(delay * 2, 0.02)
+        held[key] = 1
+        try:
+            yield
+        finally:
+            held.pop(key, None)
             _flock_release(fh.fileno())
 
 
@@ -628,7 +719,8 @@ def _next_id(d: Path) -> int:  # caller holds the lock
 
 
 def _items(root: Path, kind: str) -> list[dict]:
-    return [_read_json(p) for p in sorted((root / kind).glob("*.json"), key=lambda p: int(p.stem)) if p.stem.isdigit()]
+    files = sorted((p for p in (root / kind).glob("*.json") if p.stem.isdigit()), key=lambda p: int(p.stem))
+    return [x for x in map(_read_json, files) if isinstance(x, dict)]  # vanished / corrupt files are skipped
 
 
 def _item(root: Path, kind: str, iid: int, label: str) -> tuple[Path, dict]:
@@ -654,7 +746,7 @@ def _config(root: Path) -> dict:
 # ── agents ────────────────────────────────────────────────────────────────────
 
 def _agents(root: Path) -> dict[str, dict]:
-    return {p.stem: _read_json(p) for p in sorted((root / "agents").glob("*.json"))}
+    return {p.stem: a for p in sorted((root / "agents").glob("*.json")) if isinstance(a := _read_json(p), dict)}
 
 
 def _current_session_id() -> str | None:
@@ -854,11 +946,21 @@ def _fmt(m: dict) -> str:
     return f"── #{m['id']} [{m['kind']}] {m['from']} → {', '.join(m['to'])} · {m['at']}{ref}\n{m['body']}\n"
 
 
+def _msgseq(root: Path) -> int | None:
+    """Last message id handed out (None if missing or unreadable). Cheap: `wait` polls it without the lock."""
+    try:
+        return int(_win_retry(lambda: _read_bytes(root / ".msgseq")).strip() or 0)
+    except (OSError, ValueError):
+        return None
+
+
 def deliver(root: Path, sender: str, to: list[str], body: str, kind: str = "message", ref: str | None = None) -> int:
     with _locked(root):
-        seq = root / ".msgseq"
-        mid = (int(seq.read_text().strip() or 0) if seq.exists() else 0) + 1
-        _write_text(seq, str(mid))
+        mid = _msgseq(root)
+        if mid is None:  # missing or damaged counter: never reuse an id that is already in some mailbox
+            mid = max((int(p.stem) for p in (root / "mail").glob("*/*.json") if p.stem.isdigit()), default=0)
+        mid += 1
+        _write_text(root / ".msgseq", str(mid))
         msg = {"id": mid, "kind": kind, "from": sender, "to": to, "at": now_iso(), "body": body.rstrip(), "ref": ref}
         for n in to:
             _write_json(root / "mail" / n / f"{mid:06d}.json", msg)
@@ -885,7 +987,7 @@ def _unread(root: Path, agent: str) -> list[dict]:
     box = root / "mail" / agent
     cur = _cursor(root, agent)
     files = sorted((p for p in box.glob("*.json") if p.stem.isdigit() and int(p.stem) > cur), key=lambda p: int(p.stem))
-    return [m for p in files if (m := _read_json(p))]
+    return [m for p in files if isinstance(m := _read_json(p), dict) and "id" in m]
 
 
 def _ack(root: Path, agent: str, msgs: list[dict]) -> None:
@@ -976,18 +1078,28 @@ def cmd_wait(root: Path, me: str, timeout: float, poll: float, watch: str | None
     ping_at = start + hb if hb else None
     abort_at: float | None = None
     last_touch = start
+    seen_seq: object = object()  # sentinel: always look on the first pass
+    last_scan = start
     with _wait_lock(root, me):
         while True:
-            msgs = _consume_unread(root, me)
-            if msgs:
-                _print_msgs(msgs)
-                _touch(root, me)
-                return 0
+            # Idle polls cost one tiny lock-free read: only take the tunnel lock and scan the mailbox when the
+            # global message counter moved (deliver bumps it before writing mail, both under the lock).
+            seq = _msgseq(root)
+            if seq is None or seq != seen_seq or time.monotonic() - last_scan >= 10:  # + a periodic safety scan
+                seen_seq, last_scan = seq, time.monotonic()
+                msgs = _consume_unread(root, me)
+                if msgs:
+                    _print_msgs(msgs)
+                    _touch(root, me)
+                    return 0
             now = time.monotonic()
             if now - last_touch >= 60:  # a waiting agent is alive; also clean up truly silent ones
                 last_touch = now
-                _touch(root, me)
-                _reap(root)
+                try:
+                    _touch(root, me)
+                    _reap(root)
+                except AstError as e:  # e.g. tunnel busy: housekeeping must not end the wait
+                    sys.stderr.write(f"[wrn] {e}\n")
             if watch and watch != USER and not (root / "agents" / f"{watch}.json").exists():
                 sys.stderr.write(f"[wrn] watched agent {watch} left; stop (exit {EXIT_PEER_UNRESPONSIVE})\n")
                 return EXIT_PEER_UNRESPONSIVE
@@ -1001,7 +1113,10 @@ def cmd_wait(root: Path, me: str, timeout: float, poll: float, watch: str | None
             if deadline is not None and now >= deadline:
                 sys.stderr.write(f"[wrn] timeout after {timeout:.1f}s (no new message for {me})\n")
                 return EXIT_TIMEOUT
-            time.sleep(poll)
+            nap = max(poll, 0.02)  # --poll 0 must not spin a core
+            if deadline is not None:
+                nap = min(nap, max(deadline - now, 0.0))  # don't overshoot --timeout by up to one poll
+            time.sleep(nap)
 
 
 # ── user + floor ──────────────────────────────────────────────────────────────
@@ -2623,6 +2738,9 @@ def main(argv: list[str] | None = None) -> int:
     except AstError as e:
         sys.stderr.write(f"[wrn] {e}\n")
         return e.code
+    except KeyboardInterrupt:  # Ctrl-C (e.g. during `wrn wait`): no traceback; locks are released by the OS / finally
+        sys.stderr.write("[wrn] interrupted\n")
+        return 130
 
 
 if __name__ == "__main__":
