@@ -157,7 +157,7 @@ APP_TEXT: dict[str, dict] = {
         "tab.chat": "Conversation", "tab.tasks": "Tasks", "tab.talk": "Debates & Q&A", "tab.activity": "Activity",
         "tab.files": "Files",
         "agents": "Agents", "you": "You",
-        "conn.connecting": "Connecting…", "conn.live": "Live", "conn.offline": "Offline — retrying",
+        "conn.connecting": "Connecting…", "conn.live": "Live", "conn.offline": "Offline",
         "conn.paused": "Paused (window hidden)",
         "err.offline": "Can't reach the Warren server. Is `wrn serve` / `wrn app` still running? Retrying in {s}s.",
         "err.forbidden": "This link is no longer valid (the server was restarted). Reopen it with `wrn app` or `wrn serve`.",
@@ -171,7 +171,7 @@ APP_TEXT: dict[str, dict] = {
         "unread": "Unread messages",
         "no.agents": "No agents yet. In an agent session run `wrn join <name>`.",
         "watch.on": "File watch: on", "watch.off": "File watch: off (starts when an agent joins)",
-        "floor": "Floor queue: {q}", "unknown": "{n} records from unknown agents",
+        "floor": "Floor queue: {q}", "unknown": "Records from unknown agents: {n}",
         "empty.chat": "No messages yet. Say something below — every agent will hear it.",
         "empty.inbox": "Nothing addressed to you.",
         "col.waiting": "Waiting", "col.open": "Open", "col.claimed": "In progress", "col.blocked": "Blocked",
@@ -207,7 +207,7 @@ APP_TEXT: dict[str, dict] = {
         "locale": "ko-KR",
         "tab.chat": "대화", "tab.tasks": "작업", "tab.talk": "토론·질문", "tab.activity": "활동", "tab.files": "파일",
         "agents": "에이전트", "you": "나",
-        "conn.connecting": "연결 중…", "conn.live": "실시간", "conn.offline": "연결 끊김 — 재시도 중",
+        "conn.connecting": "연결 중…", "conn.live": "실시간", "conn.offline": "연결 끊김",
         "conn.paused": "일시 정지 (창 숨김)",
         "err.offline": "Warren 서버에 연결할 수 없습니다. `wrn serve` / `wrn app`이 아직 실행 중인가요? {s}초 뒤 다시 시도합니다.",
         "err.forbidden": "이 링크는 더 이상 유효하지 않습니다(서버가 다시 시작됨). `wrn app` 또는 `wrn serve`로 다시 여세요.",
@@ -378,14 +378,14 @@ header .sp{flex:1}
 .msg .bd{white-space:pre-wrap;word-break:break-word}
 .empty{color:var(--mut);text-align:center;padding:48px 16px}
 .composer{border-top:1px solid var(--line);background:var(--panel);padding:10px 16px 14px}
-.to{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;font-size:12px;color:var(--mut)}
+#toChips{display:flex;gap:6px;flex-wrap:wrap}.to{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;font-size:12px;color:var(--mut)}
 .chip{border:1px solid var(--line);background:var(--chip);border-radius:14px;padding:2px 10px;cursor:pointer;font-size:12px}
 .chip.on{background:var(--acc);border-color:var(--acc);color:var(--onacc)}
 .row{display:flex;gap:8px}textarea{flex:1;min-height:58px;max-height:200px;resize:vertical;background:var(--bg);border:1px solid var(--line);border-radius:var(--r);padding:9px 11px}
 textarea:focus,select:focus{outline:2px solid var(--acc);outline-offset:-1px}
 .btn{border:0;background:var(--acc);color:var(--onacc);border-radius:var(--r);padding:0 18px;font-weight:600;cursor:pointer}.btn:disabled{opacity:.5;cursor:default}
 #sendMsg{font-size:12px;color:var(--mut);margin-top:6px;min-height:18px}#sendMsg.bad{color:var(--bad)}
-.cols{display:grid;grid-template-columns:repeat(6,minmax(180px,1fr));gap:12px;align-items:start;min-width:1100px}
+.cols{display:grid;grid-template-columns:repeat(6,minmax(150px,1fr));gap:12px;align-items:start;min-width:930px}
 .col h3{font-size:12px;color:var(--mut);margin:0 0 8px;text-transform:uppercase;letter-spacing:.04em;display:flex;justify-content:space-between}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;margin-bottom:8px;box-shadow:var(--shadow)}
 .card .t{font-weight:600;word-break:break-word}.card .m{font-size:12px;color:var(--mut);display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
@@ -395,7 +395,7 @@ textarea:focus,select:focus{outline:2px solid var(--acc);outline-offset:-1px}
 h2{font-size:13px;margin:0 0 10px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
 .st{display:inline-flex;gap:4px;align-items:center;font-size:12px;padding:2px 8px;border-radius:9px;background:var(--chip)}
 .st.agree{color:var(--ok)}.st.object{color:var(--bad)}.st.pending{color:var(--mut)}
-.bar{height:6px;border-radius:3px;background:var(--acc);margin-top:3px;min-width:2px}
+.track{height:6px;border-radius:3px;background:var(--chip);margin-top:3px;overflow:hidden}.bar{height:100%;background:var(--acc)}
 .filters{display:flex;gap:8px;margin-bottom:12px;align-items:center;flex-wrap:wrap;font-size:13px}
 select{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px 8px}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
@@ -460,7 +460,7 @@ function h(tag,attrs,...kids){const e=document.createElement(tag);for(const[k,v]
  if(k==='class')e.className=v;else if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else e.setAttribute(k,v===true?'':v)}
  for(const k of kids.flat()){if(k==null||k===false)continue;e.append(k instanceof Node?k:document.createTextNode(String(k)))}return e}
 /* `code` spans in UI text */
-function rich(s){return s.split(/(`[^`]+`)/).map(p=>p.startsWith('`')&&p.endsWith('`')&&p.length>1?h('code',{},p.slice(1,-1)):p)}
+function rich(s){return s.split(/(`[^`\n]+`)/).map(p=>p.startsWith('`')&&p.endsWith('`')&&p.length>1?h('code',{},p.slice(1,-1)):p)}
 /* ── time ── */
 const LOC=L.locale||undefined,RTF=new Intl.RelativeTimeFormat(LOC,{numeric:'auto',style:'short'});
 const fFull=new Intl.DateTimeFormat(LOC,{dateStyle:'full',timeStyle:'medium'}),fTime=new Intl.DateTimeFormat(LOC,{hour:'2-digit',minute:'2-digit',hour12:false}),
@@ -478,7 +478,7 @@ const tm=(ts,f,cls)=>h('time',{datetime:ts||'','data-ts':ts||'','data-f':f,class
 function refreshTimes(root){for(const e of (root||document).querySelectorAll('time[data-ts]')){const v=e.dataset.f==='ago'?ago(e.dataset.ts):stamp(e.dataset.ts);if(e.textContent!==v)e.textContent=v}
  if(lastAt)$('conn').title=tr('updated',{t:ago(new Date(lastAt).toISOString())})}
 /* re-render a container only when its data changed: keeps scroll, selection, hover and focus stable */
-function patch(el,data,build){const sig=JSON.stringify(data);if(el._sig===sig)return false;el._sig=sig;el.replaceChildren(...[build()].flat());return true}
+function patch(el,data,build){const sig=JSON.stringify(data);if(el._sig===sig)return false;el._sig=sig;el.replaceChildren(...[build()].flat().filter(x=>x!=null));return true}
 /* ── data ── */
 async function load(){clearTimeout(timer);if(forbidden)return;
  if(document.hidden){setConn('paused');return}
@@ -514,9 +514,9 @@ function renderCounts(){$('nChat').textContent=S.messages.length||'';$('nTasks')
 const chat={mode:null,ids:[],lastDay:null};
 function msgNode(m,isNew){const me=m.from==='user',sys=['task','review','poll','debate','question','answer'].includes(m.kind)&&!me,tome=!me&&m.to.includes('user');
  return h('div',{class:'msg'+(me?' me':'')+(sys?' sys':'')+(tome?' tome':'')+(isNew?' new':''),id:'m'+m.id},
-  h('div',{class:'hd'},h('b',{},me?tr('you'):m.from),'→',m.to.map(x=>x==='user'?tr('you'):x).join(', '),
-   m.kind!=='message'?h('span',{class:'tag'},KINDN(m.kind)):null,m.ref?h('span',{class:'tag'},m.ref):null,
-   h('span',{class:'tm'},tm(m.at,'stamp')),h('span',{},'#'+m.id)),h('div',{class:'bd'},m.body))}
+  h('div',{class:'hd'},h('b',{},me?tr('you'):m.from),'→ '+m.to.map(x=>x==='user'?tr('you'):x).join(', '),
+   !['message','user'].includes(m.kind)?h('span',{class:'tag'},KINDN(m.kind)):null,m.ref?h('span',{class:'tag'},m.ref):null,
+   h('span',{class:'tm'},tm(m.at,'stamp')),h('span',{},'#'+m.id)),h('div',{class:'bd'},...rich(m.body)))}
 function dayKey(ts){const t=ms(ts);return t==null?'':new Date(t).toDateString()}
 function renderChat(){const c=$('chat');const atEnd=c.scrollTop+c.clientHeight>=c.scrollHeight-40;
  let list=S.messages;if(inboxOnly)list=list.filter(m=>m.to.includes('user'));
@@ -535,8 +535,8 @@ function renderTasks(){patch($('v-tasks'),S.tasks,()=>S.tasks.length?h('div',{cl
   const ts=S.tasks.filter(t=>t.status===k).sort((a,b)=>(PR[a.priority||'normal']-PR[b.priority||'normal'])||a.id-b.id);
   return h('div',{class:'col'},h('h3',{},h('span',{},tr('col.'+k)),h('span',{},ts.length)),ts.length?ts.map(t=>h('div',{class:'card'},h('div',{class:'t'},`#${t.id} ${t.title}`),
    h('div',{class:'m'},h('span',{class:'tag'+(t.priority==='high'?' bad':'')},tr('p.'+(t.priority||'normal'))),t.owner?h('span',{class:'tag info'},t.owner):null,
-    (t.after||[]).length?h('span',{class:'tag'},tr('after',{ids:t.after.join(', #')})):null,t.updated||t.created?tm(t.updated||t.created,'ago','tag'):null),
-   t.note?h('div',{class:'x'},t.note.length>240?t.note.slice(0,240)+'…':t.note):t.body?h('div',{class:'x'},t.body.length>240?t.body.slice(0,240)+'…':t.body):null)):h('div',{class:'colempty'},'—'))}))
+    (t.after||[]).length?h('span',{class:'tag'},tr('after',{ids:t.after.join(', #')})):null,t.updated_at||t.created_at?tm(t.updated_at||t.created_at,'ago','tag'):null),
+   t.body?h('div',{class:'x'},t.body.length>240?t.body.slice(0,240)+'…':t.body):null)):h('div',{class:'colempty'},'—'))}))
   :h('div',{class:'empty'},...rich(tr('empty.tasks'))))}
 function stance(d,n){const s=(d.stances||{})[n];if(!s||s.rev!==d.rev)return'pending';return s.stance}
 function renderTalk(){patch($('v-talk'),[S.debates,S.questions,S.polls,S.reviews],()=>{
@@ -553,7 +553,7 @@ function renderTalk(){patch($('v-talk'),[S.debates,S.questions,S.polls,S.reviews
   sec(tr('polls'),[...S.polls].reverse(),tr('no.polls'),p=>{const votes=Object.values(p.votes||{});const tot=Math.max(1,votes.length);
    return h('div',{class:'card'},h('div',{class:'t'},`P${p.id} ${p.title}`),h('div',{class:'m'},h('span',{class:'tag '+(p.status==='open'?'warn':'ok')},p.status==='open'?tr('poll.open'):tr('poll.decided')+(p.decision?': '+p.decision:'')),
     h('span',{class:'tag'},tr('poll.votes',{n:votes.length,m:(p.voters||[]).length}))),
-    (p.options||[]).map(o=>{const c=votes.filter(x=>x===o).length;return h('div',{class:'x'},`${o} — ${c}`,h('div',{class:'bar',style:`width:${Math.round(c/tot*100)}%`}))}))}),
+    (p.options||[]).map(o=>{const c=votes.filter(x=>x===o).length;return h('div',{class:'x'},`${o} — ${c}`,h('div',{class:'track'},h('div',{class:'bar',style:`width:${Math.round(c/tot*100)}%`})))}))}),
   sec(tr('reviews'),[...S.reviews].reverse(),tr('no.reviews'),r=>h('div',{class:'card'},h('div',{class:'t'},`R${r.id} ${r.by||''} → ${(r.reviewers||[]).join(', ')}`),
    h('div',{class:'m'},h('span',{class:'tag '+(r.status==='pending'?'warn':r.status==='approved'?'ok':'bad')},r.status),r.commit?h('span',{class:'tag'},String(r.commit).slice(0,10)):null,r.task?h('span',{class:'tag'},'#'+r.task):null),
    r.body?h('div',{class:'x'},r.body):null)))})}
