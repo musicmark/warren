@@ -2089,7 +2089,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int, default=0, help="default: any free port")
     p.add_argument("--no-window", action="store_true", help="just print the URL and serve until Ctrl+C")
     add_sub(sub, "mcp", help="MCP stdio server exposing the `wrn` tool")
-    p = add_sub(sub, "helper", help="run a read-only LLM helper agent (OpenAI-compatible API, default NVIDIA NIM)")
+    p = add_sub(sub, "helper", help="run a read-only LLM helper agent (OpenAI-compatible API, default NVIDIA NIM); the files and messages it reads are sent to that API")
     p.add_argument("--name", default=None, help="helper agent name (default from helper.env or 'nvidia')")
     p.add_argument("--model", default=None, help="model ID override")
     p.add_argument("--base-url", default=None, help="OpenAI-compatible base URL override (e.g. https://host/v1)")

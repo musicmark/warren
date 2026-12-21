@@ -17,6 +17,8 @@ Configuration (first match wins for each setting):
   3. ONE helper.env file, the first that exists of:
        --env-file PATH  >  $WARREN_HELPER_ENV  >  user config dir (see `user_config_path()`)
        >  helper.env next to this script (legacy installs)
+Privacy: whatever the helper reads (tunnel messages, project files it opens) is sent to the configured API.
+Secrets-looking files (.env, *.key, helper.env, id_rsa, ...) are refused by its read tools for that reason.
 A project's own .env is never read: an untrusted repository must not be able to redirect the key.
 The API key is never printed or logged; `wrn helper --config` only says whether it is set and where from.
 """
@@ -965,6 +967,7 @@ def run_helper_command(
 
     if test_only:
         print(f"[wrn helper --test] {cfg['model']} at {cfg['base_url']} | workspace: {workspace}")
+        print("  note: file names and contents the helper reads are sent to this API.")
         msgs: list[dict[str, Any]] = [
             {"role": "system", "content": "You are a read-only helper. Use the list_files tool, then answer in one sentence."},
             {"role": "user", "content": "List the workspace files and summarise them in one sentence."},
@@ -996,6 +999,7 @@ def run_helper_command(
         status_res = _run_ast_subprocess(root, ["status"], agent_name)
         initial_status = status_res.stdout.strip() if status_res.returncode == 0 else ""
         print(f"[wrn helper] '{agent_name}' (read-only helper, {cfg['model']}) ready")
+        print(f"  note: messages and project files it reads are sent to {urllib.parse.urlsplit(cfg['base_url']).netloc}.")
 
         if greet:
             _run_ast_subprocess(
