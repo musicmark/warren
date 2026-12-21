@@ -18,6 +18,7 @@ CLEAN_ENV = {
     **{k: v for k, v in os.environ.items() if not k.startswith(("AST_", "WARREN_", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_"))},
     "PYTHONUTF8": "1",
     "WARREN_NO_WATCH": "1",  # `join` would otherwise start a background file watcher per test project
+    "WARREN_LANG": "ko",  # the older assertions check Korean output; language tests pass WARREN_LANG themselves
 }
 
 
@@ -53,7 +54,7 @@ def test_join_notifies_others_and_subdir_discovery(proj: Path) -> None:
     sub = proj / "a" / "b"
     sub.mkdir(parents=True)
     assert "claude" in wrn(sub, "agents").stdout
-    assert any("codex (codex) joined" in m["body"] for m in box(proj, "claude"))
+    assert any("codex(codex) 합류" in m["body"] for m in box(proj, "claude"))
 
 
 def test_send_to_many_and_all_wait_reads_all_unread_in_order(proj: Path) -> None:
@@ -135,7 +136,7 @@ def test_forum_ask_answer_resolve(proj: Path) -> None:
     assert "open" in wrn(proj, "forum", "--open").stdout
     assert wrn(proj, "resolve", "1", "--from", "gemini", "--accept", "2").returncode == 2
     assert wrn(proj, "resolve", "1", "--from", "gemini", "--accept", "1").returncode == 0
-    assert "accepted" in wrn(proj, "thread", "1").stdout
+    assert "채택" in wrn(proj, "thread", "1").stdout
     assert wrn(proj, "forum", "--open").stdout == ""
 
 
@@ -253,7 +254,7 @@ def test_task_dependencies_priority_next_and_review_flow(proj: Path) -> None:
     assert wrn(proj, "review", "approve", "2", "--from", "claude").returncode == 0
     assert json.loads((proj / ".warren" / "tasks" / "1.json").read_text(encoding="utf-8"))["status"] == "done"
     assert json.loads((proj / ".warren" / "tasks" / "3.json").read_text(encoding="utf-8"))["status"] == "claimed"  # unlocked, keeps assignee
-    assert any("ready to start" in m["body"] for m in box(proj, "codex"))
+    assert any("시작 가능" in m["body"] for m in box(proj, "codex"))
 
 
 def test_role_routing_poll_and_decisions(proj: Path) -> None:
@@ -267,9 +268,9 @@ def test_role_routing_poll_and_decisions(proj: Path) -> None:
     assert wrn(proj, "poll", "decide", "1", "--from", "gemini").returncode == 3  # not creator/user
     assert wrn(proj, "poll", "decide", "1", "--from", "claude").returncode == 2  # tie
     wrn(proj, "poll", "vote", "1", "pg", "--from", "claude")
-    assert any("everyone has voted" in m["body"] for m in box(proj, "user"))
+    assert any("전원 투표 완료" in m["body"] for m in box(proj, "user"))
     assert wrn(proj, "poll", "decide", "1", "--from", "user").returncode == 0
-    assert "Decision: pg" in wrn(proj, "decisions").stdout
+    assert "결정: pg" in wrn(proj, "decisions").stdout
 
 
 def test_reap_frees_silent_agents_and_touch_revives(proj: Path) -> None:
@@ -667,7 +668,7 @@ LEGACY_SCRIPT = Path(__file__).resolve().parent / "agent_social_tunnel.py"
 def test_new_name_defaults(tmp_path: Path) -> None:
     assert wrn(tmp_path, "setup").returncode == 0
     assert (tmp_path / ".warren" / ".lock").exists() and not (tmp_path / ".ast").exists()
-    assert "# Warren rules" in (tmp_path / ".warren" / "PROTOCOL.md").read_text(encoding="utf-8")
+    assert "Warren 규칙" in (tmp_path / ".warren" / "PROTOCOL.md").read_text(encoding="utf-8")
     assert wrn(tmp_path, "join", "claude").returncode == 0
     assert "[wrn]" in wrn(tmp_path, "send", "--from", "claude", "--to", "user", "--body", "x").stdout
     assert wrn(tmp_path, "check", env={"WARREN_AGENT": "claude"}).returncode == 0
@@ -687,7 +688,7 @@ def test_legacy_tunnel_env_and_entry_point_still_work(tmp_path: Path) -> None:
     assert wrn(sub, "send", "--to", "gemini", "--body", "legacy env", env={"AST_AGENT": "claude"}).returncode == 0
     assert any(m["body"] == "legacy env" for m in json.loads("[" + ",".join(
         p.read_text(encoding="utf-8") for p in sorted((tmp_path / ".ast" / "mail" / "gemini").glob("*.json"))) + "]"))
-    r = wrn(tmp_path, "setup")  # re-running setup keeps the old tunnel instead of starting a second one
+    r = wrn(tmp_path, "setup", env={"WARREN_LANG": "en"})  # re-running setup keeps the old tunnel instead of starting a second one
     assert r.returncode == 0 and "keeping the existing tunnel" in r.stdout and not (tmp_path / ".warren").exists()
     assert wrn(tmp_path, "status", "--dir", str(tmp_path / ".ast")).returncode == 0
     assert wrn(tmp_path, "graph", "index").returncode == 0 and (tmp_path / ".ast" / "graph.db").exists()
@@ -1042,7 +1043,8 @@ def _hangul(text: str) -> bool:
     return any("\uac00" <= ch <= "\ud7a3" for ch in text)
 
 
-def test_english_is_the_default_language(tmp_path: Path) -> None:
+def test_english_is_the_default_language(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setitem(CLEAN_ENV, "WARREN_LANG", "")  # unset: the default applies
     assert wrn(tmp_path, "setup").returncode == 0
     proto = (tmp_path / ".warren" / "PROTOCOL.md").read_text(encoding="utf-8")
     assert proto.startswith("# Warren rules") and not _hangul(proto)
@@ -1060,7 +1062,8 @@ def test_english_is_the_default_language(tmp_path: Path) -> None:
         assert not any(_hangul(m["body"]) for m in box(tmp_path, name))
 
 
-def test_korean_via_setup_flag_env_and_existing_protocol(tmp_path: Path) -> None:
+def test_korean_via_setup_flag_env_and_existing_protocol(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setitem(CLEAN_ENV, "WARREN_LANG", "")
     ko = tmp_path / "ko"
     ko.mkdir()
     assert wrn(ko, "setup", "--lang", "ko").returncode == 0
