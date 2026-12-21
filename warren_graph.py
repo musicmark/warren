@@ -13,8 +13,8 @@ An agent's delta is every view_files row whose blob differs from base. Views are
 incrementally (stat first, hash only files whose mtime/size moved) before each query, so nobody
 has to remember to sync. One writer at a time (<tunnel>/graph.lock); readers never wait (WAL).
 
-Python is parsed with the stdlib `wrn` module. JS/TS, Go, Java, Kotlin, C# and Rust go through a
-comment/string-aware scanner with per-language patterns. References are resolved by name, and
+Python is parsed with the stdlib `ast` module. JS/TS, Go, Java, Kotlin, C#, Rust, C/C++, PHP, Swift and Scala
+go through a comment/string-aware scanner with per-language patterns. References are resolved by name, and
 results say when a name has several definitions.
 """
 from __future__ import annotations
@@ -37,7 +37,7 @@ from pathlib import Path
 # makes Windows pop up a new cmd window for every child, which flashes on screen.
 NO_WINDOW: dict = {"creationflags": 0x08000000} if os.name == "nt" else {}  # CREATE_NO_WINDOW
 
-EXTRACTOR_VERSION = "1"
+EXTRACTOR_VERSION = "2"
 MAX_FILE_BYTES = 1_000_000
 REFRESH_THROTTLE_SEC = 2.0
 LANGS = {
@@ -45,6 +45,8 @@ LANGS = {
     ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js",
     ".ts": "ts", ".tsx": "ts", ".mts": "ts", ".cts": "ts",
     ".go": "go", ".java": "java", ".kt": "kotlin", ".kts": "kotlin", ".cs": "csharp", ".rs": "rust",
+    ".c": "c", ".h": "cpp", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".hh": "cpp", ".hpp": "cpp", ".hxx": "cpp",
+    ".php": "php", ".swift": "swift", ".scala": "scala", ".sc": "scala",
 }
 SKIP_DIRS = {".git", ".warren", ".ast", "node_modules", "__pycache__", ".venv", "venv", "env", "dist", "build", "target",
              ".next", ".nuxt", ".mypy_cache", ".pytest_cache", ".tox", ".idea", ".vscode", "vendor", "bin", "obj"}
@@ -69,7 +71,7 @@ CREATE INDEX IF NOT EXISTS vf_blob ON view_files(blob);
 KEYWORDS = {
     "if", "else", "elif", "for", "foreach", "while", "do", "switch", "case", "catch", "try", "finally", "return",
     "function", "func", "fn", "fun", "def", "class", "new", "delete", "typeof", "instanceof", "sizeof", "await",
-    "yield", "import", "export", "from", "require", "super", "this", "self", "match", "loop", "defer", "go",
+    "yield", "import", "export", "from", "require", "super", "this", "self", "match", "loop", "defer",
     "select", "in", "of", "let", "var", "const", "synchronized", "lock", "using", "when", "assert", "throw",
     "throws", "with", "is", "as", "where", "void", "and", "or", "not", "lambda", "struct", "enum", "interface",
     "impl", "trait", "type", "default", "static", "public", "private", "protected", "internal", "override",
@@ -193,13 +195,19 @@ def _pats(*items: tuple[str, str]) -> list[tuple[re.Pattern, str]]:
     return [(re.compile(p.replace("ID", _ID), re.M), k) for p, k in items]
 
 
+# a definition starts a line, or follows `{` / `;` on the same line (`class A { run() { ... } }`)
+_LEAD = r"(?:^|(?<=[{;]))[ \t]*"
 _JS = _pats(
     (r"(?:^[ \t]*|(?<=[;{}()\[,=:?&|!]))\s*(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:async\s+)?function\b\s*\*?\s*(?P<name>ID)", "function"),
     (r"^[ \t]*(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?class\s+(?P<name>ID)(?:\s*<[^>{]*>)?(?P<rest>[^{]*)", "class"),
     (r"^[ \t]*(?:export\s+)?(?:declare\s+)?interface\s+(?P<name>ID)(?:\s*<[^>{]*>)?(?P<rest>[^{]*)", "interface"),
     (r"^[ \t]*(?:export\s+)?(?:const|let|var)\s+(?P<name>ID)\s*(?::[^=\n]+)?=\s*(?:async\s+)?(?:function\b|(?:<[^>]*>\s*)?\([^)]*\)\s*(?::[^=\n]+)?=>|ID\s*=>)", "function"),
-    (r"^[ \t]+(?:(?:public|private|protected|static|async|readonly|override|abstract|get|set)\s+)*\*?(?P<name>ID)\s*(?:<[^>()]*>)?\s*\([^)]*\)\s*(?::\s*[^{;=\n]+)?\{", "method?"),
+    (_LEAD + r"(?:(?:public|private|protected|static|async|readonly|override|abstract|get|set)\s+)*\*?#?(?P<name>ID)\s*(?:<[^>()]*>)?\s*\([^)]*\)\s*(?::\s*[^{;=\n]+)?\{", "method?"),
+    # class fields holding an arrow function: `handle = async (e: Event) => { ... }`
+    (_LEAD + r"(?:(?:public|private|protected|static|readonly|override)\s+)*#?(?P<name>ID)[?!]?\s*(?::[^=\n;]+)?=\s*(?:async\s+)?(?:\([^)]*\)|ID)\s*(?::[^=\n;]+)?=>", "method?"),
 )
+_DECL_TYPE = r"(?!(?:new|return|throw|else|case|await|yield)\b)"  # `new Runnable() {` is not a method
+_C_TYPE = r"(?!(?:return|else|if|while|for|switch|case|do|delete|new|throw|goto|sizeof)\b)"
 _PATTERNS = {
     "js": _JS,
     "ts": _JS,
@@ -211,30 +219,62 @@ _PATTERNS = {
     ),
     "java": _pats(
         (r"^[ \t]*" + _MOD + r"(?:class|interface|enum|record|struct)\s+(?P<name>\w+)(?:\s*<[^>{]*>)?(?P<rest>[^{;]*)", "class"),
-        (r"^[ \t]+" + _MOD + r"(?:<[^>]+>\s+)?[\w<>\[\],.?]+(?:\s*<[^>()]*>)?\s+(?P<name>\w+)\s*\([^;{}]*\)\s*(?:throws\s+[\w.,\s]+)?(?=\s*\{)", "method?"),
+        (_LEAD + _MOD + r"(?:<[^>]+>\s+)?" + _DECL_TYPE + r"[\w<>\[\],.?]+(?:\s*<[^>()]*>)?\s+(?P<name>\w+)\s*\([^;{}]*\)\s*(?:throws\s+[\w.,\s]+)?(?=\s*\{)", "method?"),
     ),
     "kotlin": _pats(
         (r"^[ \t]*(?:\w+\s+)*(?:class|interface|object)\s+(?P<name>\w+)(?P<rest>[^{\n]*)", "class"),
         (r"^[ \t]*(?:\w+\s+)*fun\s+(?:<[^>]*>\s*)?(?:(?P<recv>\w+)(?:<[^>]*>)?\.)?(?P<name>\w+)\s*\(", "function"),
     ),
     "rust": _pats(
-        (r"^[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const|extern(?:\s+\"[^\"]*\")?)\s+)*fn\s+(?P<name>\w+)", "function"),
+        (_LEAD + r"(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const|extern(?:\s+\"[^\"]*\")?)\s+)*fn\s+(?P<name>\w+)", "function"),
         (r"^[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|union)\s+(?P<name>\w+)", "class"),
         (r"^[ \t]*(?:pub(?:\([^)]*\))?\s+)?trait\s+(?P<name>\w+)", "interface"),
         (r"^[ \t]*(?:unsafe\s+)?impl(?:\s*<[^>{]*>)?\s+(?:(?P<trait>[\w:]+)(?:<[^>{]*>)?\s+for\s+)?(?P<name>[\w:]+)", "impl"),
     ),
+    "cpp": _pats(
+        (r"^[ \t]*(?:template\s*<[^;{]*?>\s*)?(?:class|struct|union)\s+(?:\w+\s+)?(?P<name>\w+)(?P<rest>[^;{()]*)(?=\{)", "class"),
+        (_LEAD + _C_TYPE + r"(?:[\w:<>,*&~]+[ \t]+[*&]*)+(?:(?P<recv>\w+)::)?(?P<name>~?\w+)\s*\([^;{}]*\)\s*(?:(?:const|noexcept|override|final)\b\s*)*(?:->[^;{]*)?(?=\{)", "function"),
+        (_LEAD + r"(?P<recv>\w+)::(?P<name>~?\w+)\s*\([^;{}]*\)\s*(?::[^;{]*)?(?=\{)", "function"),  # constructors, destructors
+        (_LEAD + r"(?:explicit\s+|virtual\s+)?(?P<name>~?\w+)\s*\([^;{}]*\)\s*(?:(?:const|noexcept|override)\b\s*)*(?::[^;{]*)?(?=\{)", "method?"),
+    ),
+    "php": _pats(
+        (r"^[ \t]*(?:(?:abstract|final|readonly)\s+)*(?:class|trait|enum)\s+(?P<name>\w+)(?P<rest>[^{]*)", "class"),
+        (r"^[ \t]*interface\s+(?P<name>\w+)(?P<rest>[^{]*)", "interface"),
+        (_LEAD + r"(?:(?:public|private|protected|static|final|abstract)\s+)*function\s+&?(?P<name>\w+)", "function"),
+    ),
+    "swift": _pats(
+        (r"^[ \t]*(?:@?\w+(?:\([^)\n]*\))?\s+)*(?:class|struct|enum|actor)\s+(?P<name>\w+)(?P<rest>[^{\n]*)", "class"),
+        (r"^[ \t]*(?:@?\w+(?:\([^)\n]*\))?\s+)*protocol\s+(?P<name>\w+)(?P<rest>[^{\n]*)", "interface"),
+        (r"^[ \t]*(?:@?\w+(?:\([^)\n]*\))?\s+)*extension\s+(?P<name>[\w.]+)(?P<rest>[^{\n]*)", "impl"),
+        (_LEAD + r"(?:@?\w+(?:\([^)\n]*\))?\s+)*func\s+(?P<name>\w+)", "function"),
+    ),
+    "scala": _pats(
+        (r"^[ \t]*(?:\w+\s+)*(?:class|object)\s+(?P<name>\w+)(?P<rest>[^{\n]*)", "class"),
+        (r"^[ \t]*(?:\w+\s+)*trait\s+(?P<name>\w+)(?P<rest>[^{\n]*)", "interface"),
+        (_LEAD + r"(?:\w+\s+)*def\s+(?P<name>\w+)", "function"),
+    ),
 }
 _PATTERNS["csharp"] = _PATTERNS["java"]
+_PATTERNS["c"] = _PATTERNS["cpp"]
+# languages where a declaration may have no body or an `= expr` body, so it ends at a line break, not at `{...}`
+_LINE_DECL = {"kotlin", "swift", "scala"}
+# languages where `Type name(...)` with no body is a declaration; the text before the name on its line looks like a type
+_TYPED_DECL = {"java", "csharp", "c", "cpp"}
+_DECL_HEAD = re.compile(r"[ \t]*(?!(?:return|throw|else|case|await|yield|co_return|co_await|goto)\b)(?:[\w:<>,\[\]]+[ \t]+)*[\w:<>,\[\]]+[ \t*&]+")
 
+_STR = r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'"
 _STRIP = {
-    "js": r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`",
-    "go": r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`[^`]*`",
-    "java": r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'",
+    "js": r"//[^\n]*|/\*.*?\*/|" + _STR + r"|`(?:\\.|[^`\\])*`",
+    "go": r"//[^\n]*|/\*.*?\*/|" + _STR + r"|`[^`]*`",
+    "java": r"//[^\n]*|/\*.*?\*/|\"\"\".*?\"\"\"|" + _STR,
     "rust": r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\])*\"",
+    "cpp": r"//[^\n]*|/\*.*?\*/|^[ \t]*#(?:\\\n|[^\n])*|" + _STR,  # preprocessor lines can hold unbalanced braces
+    "php": r"//[^\n]*|#[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'",
 }
 _STRIP["ts"] = _STRIP["js"]
-_STRIP["kotlin"] = _STRIP["csharp"] = _STRIP["java"]
-_STRIP_RE = {k: re.compile(v, re.S) for k, v in _STRIP.items()}
+_STRIP["kotlin"] = _STRIP["csharp"] = _STRIP["swift"] = _STRIP["scala"] = _STRIP["java"]
+_STRIP["c"] = _STRIP["cpp"]
+_STRIP_RE = {k: re.compile(v, re.S | re.M) for k, v in _STRIP.items()}
 
 _CALL_RE = re.compile(
     r"(?P<new>\bnew\s+)?(?P<recv>(?:[A-Za-z_$][\w$]*\s*(?:\.|::|\?\.|->)\s*)*)(?P<name>[A-Za-z_$][\w$]*)\s*(?:::<[^>]*>|<[\w$.,\s\[\]]*>)?\s*\(")
@@ -247,8 +287,13 @@ _IMPORTS = {
     "kotlin": [re.compile(r"^\s*import\s+(?P<mod>[\w.]+)", re.M)],
     "csharp": [re.compile(r"^\s*using\s+(?:static\s+)?(?P<mod>[\w.]+)\s*;", re.M)],
     "rust": [re.compile(r"^\s*(?:pub\s+)?use\s+(?P<mod>[^;]+);", re.M)],
+    "cpp": [re.compile(r"^\s*#\s*include\s*[<\"](?P<mod>[^>\"]+)[>\"]", re.M)],
+    "php": [re.compile(r"^\s*use\s+(?:function\s+|const\s+)?(?P<mod>[\w\\]+)(?:\s+as\s+\w+)?\s*;", re.M)],
+    "swift": [re.compile(r"^[ \t]*(?:@\w+[ \t]+)?import[ \t]+(?:(?:typealias|struct|class|enum|protocol|let|var|func)[ \t]+)?(?P<mod>[\w.]+)", re.M)],
+    "scala": [re.compile(r"^\s*import\s+(?P<mod>[\w.]+)", re.M)],
 }
 _IMPORTS["ts"] = _IMPORTS["js"]
+_IMPORTS["c"] = _IMPORTS["cpp"]
 _GO_IMPORT_BLOCK = re.compile(r"^import\s*\(([^)]*)\)", re.M)
 
 
@@ -268,7 +313,8 @@ def _bases(rest: str) -> list[str]:
     if not m:
         return []
     words = re.findall(r"[A-Za-z_$][\w$.]*", m.group(1))
-    return [w.split(".")[-1] for w in words if w not in ("extends", "implements", "where", "class", "struct", "new")]
+    skip = ("extends", "implements", "where", "class", "struct", "new", "with", "public", "private", "protected", "virtual", "final")
+    return [w.split(".")[-1] for w in words if w not in skip]
 
 
 def _import_names(lang: str, m: re.Match) -> list[tuple[str, str]]:
@@ -284,6 +330,10 @@ def _import_names(lang: str, m: re.Match) -> list[tuple[str, str]]:
             out.append((part.split(" as ")[0].strip(), mod))
         base = re.sub(r"\.(?:[cm]?[jt]sx?)$", "", mod.rstrip("/").split("/")[-1])
         out.append((base, mod))
+    elif lang in ("c", "cpp"):
+        out.append((mod.split("/")[-1].split(".")[0], mod))
+    elif lang == "php":
+        out.append((mod.split("\\")[-1], mod))
     elif lang == "rust":
         for ident in re.findall(r"\b([A-Za-z_]\w*)\b(?!\s*::)", mod):
             if ident not in ("self", "super", "crate", "as"):
@@ -291,6 +341,46 @@ def _import_names(lang: str, m: re.Match) -> list[tuple[str, str]]:
     else:
         out.append((mod.split("/")[-1].split(".")[-1], mod))
     return [(n, h) for n, h in out if re.fullmatch(r"[A-Za-z_$][\w$]*", n)]
+
+
+def _decl_end(code: str, i: int) -> tuple[int, int, bool]:
+    """Kotlin/Swift/Scala: where the declaration that continues at offset i stops.
+    Returns (sig_end, stop, has_block): a `{` at bracket depth 0 opens the body; an `=` gives an expression
+    body that runs to the end of the line (or the next line if nothing follows the `=`); a line break that
+    is not continued by `{ : , . =` or `where`, or a `;` / `}`, ends a declaration that has no body."""
+    depth, j, n = 0, i, min(len(code), i + 2000)
+
+    def eol(k: int) -> int:
+        e = code.find("\n", k)
+        return len(code) - 1 if e < 0 else e - 1
+
+    while j < n:
+        c = code[j]
+        if c in "([":
+            depth += 1
+        elif c in ")]":
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            if c == "{":
+                return j, j, True
+            if c in ";}":
+                return j, j - 1, False
+            if c == "=" and code[j + 1: j + 2] not in ("=", ">") and code[j - 1: j] not in ("=", "!", "<", ">"):
+                k = j + 1
+                while k < n and code[k] in " \t\r\n":
+                    k += 1
+                if code[k: k + 1] == "{":  # Scala `def f() = { ... }`
+                    return j, k, True
+                end = eol(j)
+                if not code[j + 1: end + 1].strip():
+                    end = eol(end + 2)
+                return j, end, False
+            if c == "\n":
+                rest = code[j + 1: n].lstrip()
+                if not (rest[:1] in ("{", ":", ",", ".", "=") or re.match(r"where\b", rest)):
+                    return j, j - 1, False
+        j += 1
+    return n, n, False
 
 
 def extract_brace(text: str, lang: str) -> tuple[list[tuple], list[tuple]]:
@@ -319,12 +409,18 @@ def extract_brace(text: str, lang: str) -> tuple[list[tuple], list[tuple]]:
             if pos in seen:
                 continue
             seen.add(pos)
-            window = code[m.end("name"): m.end("name") + 600]
-            hit = re.search(r"[{};]", window)
-            stop = m.end("name") + (hit.start() if hit else len(window))
-            if hit and hit.group(0) == "{" and stop in match:
-                stop = match[stop]
-            sig_end = m.end("name") + (hit.start() if hit else len(window))
+            if lang in _LINE_DECL:
+                sig_end, stop, block = _decl_end(code, m.end("name"))
+                if block and stop in match:
+                    stop = match[stop]
+            else:
+                window = code[m.end("name"): m.end("name") + 600]
+                hit = re.search(r"[{};]", window)
+                sig_end = stop = m.end("name") + (hit.start() if hit else len(window))
+                if hit and hit.group(0) == "{" and stop in match:
+                    stop = match[stop]
+                elif hit and hit.group(0) == "}":  # a body-less declaration right before its container closes
+                    stop -= 1
             gd = m.groupdict()
             bases = _bases(gd.get("rest") or "")
             if gd.get("trait"):
@@ -377,7 +473,7 @@ def extract_brace(text: str, lang: str) -> tuple[list[tuple], list[tuple]]:
             nxt += 1
         while scope and scope[-1]["stop"] < at:
             scope.pop()
-        if name in KEYWORDS or at in def_pos:
+        if at in def_pos or code[at - 1: at] == "~":
             continue
         before = code[max(0, m.start() - 12): m.start()]
         if re.search(r"\b(?:function|fn|func|fun|def)\s*$", before):
@@ -385,6 +481,12 @@ def extract_brace(text: str, lang: str) -> tuple[list[tuple], list[tuple]]:
         recv = re.sub(r"\s+", "", m.group("recv") or "")
         if not recv and re.search(r"(?:\.|\?\.|::|->)\s*$", code[max(0, m.start() - 4): m.start()]):
             recv = "."  # chained call on an expression, e.g. new X().start()
+        if name in KEYWORDS and (not recv or name in ("super", "this", "self")):  # `app.use(...)`, `s.match(...)` are calls
+            continue
+        if not recv and not m.group("new") and lang in _TYPED_DECL:  # `virtual void stop();` declares, it does not call
+            head = code[code.rfind("\n", 0, m.start()) + 1: m.start()]
+            if _DECL_HEAD.fullmatch(head):
+                continue
         kind = "instantiates" if m.group("new") or (lang == "kotlin" and name[:1].isupper()) else "calls"
         src = next((d["qual"] for d in reversed(scope) if d["kind"] != "impl"), "<module>")
         refs.append((src, name, (recv + name)[:120], kind, line_of(at)))
