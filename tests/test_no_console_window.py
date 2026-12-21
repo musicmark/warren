@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from wrnlib import ROOT, git_repo, wrn
+from wrnlib import ROOT, git_repo, wrn, wrn_inproc
 
 CREATE_NO_WINDOW = 0x08000000
 DETACHED_PROCESS = 0x00000008
@@ -112,10 +112,10 @@ def test_real_commands_pass_no_window_to_every_child(tmp_path: Path, monkeypatch
 
     monkeypatch.setattr(subprocess, "Popen", Recording)
     shell = "cmd" if os.name == "nt" else "sh"
-    assert wrn(tmp_path, "graph", "index").returncode == 0
-    assert wrn(tmp_path, "worktree", "add", "--for", "claude").returncode == 0
-    assert wrn(tmp_path, "worktree", "list").returncode == 0
-    assert wrn(tmp_path, "shell", "--for", "claude", "--shell", shell, input_text="echo hi\n").returncode == 0
+    assert wrn_inproc(tmp_path, "graph", "index").returncode == 0
+    assert wrn_inproc(tmp_path, "worktree", "add", "--for", "claude").returncode == 0
+    assert wrn_inproc(tmp_path, "worktree", "list").returncode == 0
+    assert wrn_inproc(tmp_path, "shell", "--for", "claude", "--shell", shell, input_text="echo hi\n").returncode == 0
     monkeypatch.setattr(subprocess, "Popen", real)
     assert len(seen) >= 4
     if os.name == "nt":

@@ -131,6 +131,11 @@ def _wrn_inproc(cwd: Path, args: tuple[str, ...], input_text: str | None, env: d
     return subprocess.CompletedProcess([sys.executable, str(SCRIPT), *args], int(code or 0), out.text(), err.text())
 
 
+def wrn_inproc(cwd: Path, *args: str, input_text: str | None = None, env: dict | None = None):
+    """Always in-process (for tests that observe the code from inside, e.g. by patching subprocess.Popen)."""
+    return _wrn_inproc(Path(cwd), args, input_text, env)
+
+
 def wrn(cwd: Path, *args: str, input_text: str | None = None, timeout: float = 30,
         env: dict | None = None) -> subprocess.CompletedProcess[str]:
     """Run one wrn command in `cwd`. `env` adds to the isolated environment for this call only."""
