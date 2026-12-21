@@ -45,6 +45,22 @@ jobs:
           python warren.py --help > /dev/null
           python agent_social_tunnel.py --help > /dev/null
 
+  test-subprocess:
+    name: test (every wrn call as a real subprocess)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install test tools
+        run: python -m pip install pytest
+      - name: Run tests
+        env:
+          WARREN_TEST_SUBPROCESS: "1"
+        run: python -m pytest -q
+
   build:
     name: build + install smoke test
     runs-on: ${{ matrix.os }}
