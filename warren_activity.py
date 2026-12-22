@@ -42,6 +42,7 @@ RECENT_SEC = 10.0
 POLL_SEC = 1.5
 WALK_LIMIT = 20000
 IDLE_EXIT_SEC = 60.0
+SWEEP_SEC = 20.0  # how often the watcher looks for agents that hold up a debate or poll
 PLUGIN_MARK = "Warren activity plugin"
 IGNORE_DIRS = {".git", ".warren", ".ast", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
                ".next", ".cache", "target", ".idea", ".vs", ".gradle", ".mypy_cache", ".pytest_cache", ".tox"}
@@ -1197,6 +1198,7 @@ def watch_run(root: Path) -> int:
     snaps: dict[Path, dict] = {}
     recent = _Recent(root)
     idle_since: float | None = None
+    swept = time.time()
     try:
         while True:
             if stop.exists() or not (root / ".lock").exists():
@@ -1205,6 +1207,9 @@ def watch_run(root: Path) -> int:
                 idle_since = _watch_tick(root, project, snaps, recent, idle_since)
             except _StopWatch:
                 break
+                if time.time() - swept >= SWEEP_SEC:  # nobody else may be running wrn when every agent went quiet
+                    swept = time.time()
+                    W._sweep(root)
             except Exception as e:  # one bad pass (vanished folder, busy tunnel, odd file) must not kill the watcher
                 W._warn_once(f"watch:{type(e).__name__}", f"watch: {type(e).__name__}: {e}")
             time.sleep(POLL_SEC)

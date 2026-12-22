@@ -131,6 +131,8 @@ TASK_STATUSES = ("open", "claimed", "blocked", "review", "done")  # + "waiting" 
 PRIORITIES = {"high": 0, "normal": 1, "low": 2}
 RULE2_HEARTBEAT_SEC = 1800.0
 DEFAULT_STALE_MIN = 120
+DEFAULT_ABSENT_MIN = 10  # config absent_minutes: silence after the check-in before a debate or poll goes on without an agent
+MAX_BUSY_MIN = 120
 EXIT_USAGE = 2
 EXIT_CONFLICT = 3
 EXIT_TIMEOUT = 124
@@ -391,12 +393,25 @@ add_messages({
         "join.notice": "{name} ({kind}) joined — role: {role}",
         "task.reopened": "{why}: task reopened",
         "leave.notice": "{me} left (locks released, in-progress tasks reopened)",
-        "stale.removed": "{name} stale → removed from participants",
+        "absent.ask": "[check-in] {items} is waiting for your answer. Working on something else? Any command counts as a sign of life; "
+                      "for one long step run `wrn busy <minutes>`. After {minutes} silent minutes it goes on without you.",
+        "absent.marked": "{name} did not answer and shows no activity → absent from {items}. It counts again as soon as it is active.",
+        "absent.note": "absent (no answer): {names}",
+        "debate.absent": "(absent)",
+        "debate.unverified": "[debate D{id}] {title}\nEveryone else is absent, so nobody but the author has checked this. It stays open. {absent}\n"
+                             "Any other agent can check it with `wrn debate agree|object {id}`; the user can `wrn debate close {id}`.",
+        "poll.options": "options: {options} · {n} voted (votes are shown once it is decided)",
+        "poll.by_vote": "vote",
+        "poll.runoff": "[poll P{id}: tie] {title}\n{why}\nRead the reasons, then vote again between {options}: "
+                       "`wrn poll vote {id} <option> --body \"why\"`",
+        "poll.stuck_tie": "[poll P{id}: tied twice] {title}\n{why}\nThe user decides: `wrn poll decide {id} <option>`",
+        "poll.stuck_alone": "[poll P{id}] {title}\nFewer than two agents answered, so it is not decided.\n{why}\n"
+                            "Another agent can still vote; the user can `wrn poll decide {id} <option>`.",
+        "hook.owed_poll": "[wrn] {me} has not voted yet. Check the facts yourself, then `wrn poll vote <id> <option> --body \"why\"`.\n\n{views}",
         "stale.all_closed": "(closed automatically: every participant went stale)",
         "stale.all_closed_post": "every participant is stale → debate closed automatically",
         "stale.notice": "{name}: no activity for over {minutes} minutes → marked stale "
                         "(locks released, tasks reopened, removed from debates)",
-        "debate.agreed_short": "[debate #{id} agreed] {title}",
         "send.done_needs_debate": 'End the session through a debate: wrn debate open "Done" --type done '
                                   '--body "finished / remaining / how it was verified"',
         "wait.ping": "[connection check] No reply for {minutes:.1f} minutes. If you are working, report your status "
@@ -428,12 +443,11 @@ add_messages({
         "q.accepted_mark": " ✔ accepted",
         "q.answer_head": "── answer {n} · {by} · {at}{mark}\n{body}\n",
         "poll.missing": "  not voted yet: {names}",
-        "poll.decided_line": "\ndecided: {decision} ({by})",
-        "poll.created": "[poll P{id}] {title}\noptions: {options}\n`wrn poll vote {id} <option>`",
+        "poll.decided_line": "decided: {decision} ({by})",
+        "poll.created": "[poll P{id}] {title}\noptions: {options}\n`wrn poll vote {id} <option> --body \"why\"`",
         "poll.decision": "Decision: {choice}\nVotes: {tally}",
-        "poll.all_voted": "[poll P{id}] everyone has voted: {tally}\nsettle it: `wrn poll decide {id}`",
         "poll.decided": "[poll P{id} decided] {title} → {decision}",
-        "debate.consensus": "All participants agreed: {names}\n\n{outcome}",
+        "debate.consensus": "Agreed by: {names}\n\n{outcome}",
         "debate.consensus_by": "unanimous",
         "debate.current": "current proposal (rev {rev}, {by}):",
         "debate.stances": "stances:",
@@ -489,11 +503,24 @@ add_messages({
         "join.notice": "{name}({kind}) 합류 — 역할: {role}",
         "task.reopened": "{why}: 작업을 다시 open으로 돌림",
         "leave.notice": "{me} 퇴장 (잠금 해제, 진행 중 작업은 open으로)",
-        "stale.removed": "{name} stale → 참여자에서 제외",
+        "absent.ask": "[확인 요청] {items}에서 답을 기다리고 있습니다. 다른 일을 하는 중이면 아무 명령이나 실행하면 되고, "
+                      "오래 걸리는 일이면 `wrn busy <분>`을 실행하세요. {minutes}분 동안 활동이 없으면 불참으로 하고 진행합니다.",
+        "absent.marked": "{name}: 응답도 활동도 없어 {items}에서 불참 처리. 다시 활동하면 바로 참여자로 돌아옵니다.",
+        "absent.note": "불참(응답 없음): {names}",
+        "debate.absent": "(불참)",
+        "debate.unverified": "[토론 D{id}] {title}\n다른 참여자가 모두 불참이라 제안자 말고는 아무도 확인하지 않았습니다. 합의하지 않고 열어 둡니다. {absent}\n"
+                             "다른 에이전트가 `wrn debate agree|object {id}`로 확인할 수 있고, 사용자는 `wrn debate close {id}`로 끝낼 수 있습니다.",
+        "poll.options": "선택지: {options} · {n}명 투표 (내용은 확정된 뒤 공개)",
+        "poll.by_vote": "투표",
+        "poll.runoff": "[투표 P{id}: 동점] {title}\n{why}\n이유를 읽고 {options} 중에서 다시 투표하세요: "
+                       "`wrn poll vote {id} <선택지> --body \"이유\"`",
+        "poll.stuck_tie": "[투표 P{id}: 두 번 동점] {title}\n{why}\n사용자가 정해 주세요: `wrn poll decide {id} <선택지>`",
+        "poll.stuck_alone": "[투표 P{id}] {title}\n두 명 이상 투표하지 않아 확정하지 않았습니다.\n{why}\n"
+                            "다른 에이전트가 더 투표할 수 있고, 사용자는 `wrn poll decide {id} <선택지>`로 정할 수 있습니다.",
+        "hook.owed_poll": "[wrn] {me}가 아직 투표하지 않았습니다. 직접 확인한 뒤 `wrn poll vote <id> <선택지> --body \"이유\"`.\n\n{views}",
         "stale.all_closed": "(전원 stale로 자동 종결)",
         "stale.all_closed_post": "모든 참여자가 stale → 토론 자동 종결",
         "stale.notice": "{name}: {minutes}분 넘게 활동이 없어 stale 처리 (잠금 해제·작업 open·토론 제외)",
-        "debate.agreed_short": "[토론 #{id} 합의] {title}",
         "send.done_needs_debate": '종료 합의는 토론으로: wrn debate open "종료" --type done --body "끝난 것 / 남은 것 / 검증 결과"',
         "wait.ping": "[연결 확인] {minutes:.1f}분째 응답이 없습니다. 작업 중이면 `--kind pong`으로 상태를 알려 주세요. "
                      "추가 {minutes:.1f}분 무응답이면 {me}는 작업을 중지합니다.",
@@ -523,12 +550,11 @@ add_messages({
         "q.accepted_mark": " ✔ 채택",
         "q.answer_head": "── 답변 {n} · {by} · {at}{mark}\n{body}\n",
         "poll.missing": "  아직 안 함: {names}",
-        "poll.decided_line": "\n확정: {decision} ({by})",
-        "poll.created": "[투표 P{id}] {title}\n선택지: {options}\n`wrn poll vote {id} <선택지>`",
+        "poll.decided_line": "확정: {decision} ({by})",
+        "poll.created": "[투표 P{id}] {title}\n선택지: {options}\n`wrn poll vote {id} <선택지> --body \"이유\"`",
         "poll.decision": "결정: {choice}\n득표: {tally}",
-        "poll.all_voted": "[투표 P{id}] 전원 투표 완료: {tally}\n확정: `wrn poll decide {id}`",
         "poll.decided": "[투표 P{id} 확정] {title} → {decision}",
-        "debate.consensus": "참여자 전원 합의: {names}\n\n{outcome}",
+        "debate.consensus": "합의: {names}\n\n{outcome}",
         "debate.consensus_by": "전원 합의",
         "debate.current": "현재 안 (rev {rev}, {by}):",
         "debate.stances": "입장:",
@@ -812,7 +838,8 @@ def _session_agent(root: Path, session: str | None) -> str | None:
     return hits[0] if hits else None
 
 
-def _touch(root: Path, name: str | None) -> None:
+def _touch(root: Path, name: str | None, *, active: bool = True) -> None:
+    """Record a sign of life. `active=False` (sitting in `wrn wait`) keeps an agent registered but does not count as work."""
     if not name or name == USER:
         return
     p = root / "agents" / f"{name}.json"
@@ -821,7 +848,18 @@ def _touch(root: Path, name: str | None) -> None:
         if a:
             a["last_seen"] = now_iso()
             a.pop("stale", None)
+            back = False
+            if active:
+                a["last_active"] = now_iso()
+                a.pop("asked_at", None)
+                back = bool(a.pop("absent", None))
             _write_json(p, a)
+            if back:  # it counts again in everything that is still open
+                for kind in ("debates", "polls"):
+                    for d in _items(root, kind):
+                        if d["status"] == "open" and name in (d.get("absent") or {}):
+                            d["absent"].pop(name)
+                            _write_json(root / kind / f"{d['id']}.json", d)
 
 
 def cmd_join(root: Path, name: str, kind: str, role: str) -> int:
@@ -882,8 +920,10 @@ def cmd_leave(root: Path, me: str) -> int:
             ids = ", ".join(f"#{d['id']} {d['title']}" for d in blocking)
             raise AstError(f"open debate needs you until consensus: {ids}. agree/object, then `wrn wait`.", EXIT_CONFLICT)
         _release_agent(root, me, "leave")
+        _set_absent(root, me)
         (root / "agents" / f"{me}.json").unlink()
     _notify(root, me, list(_agents(root)), _t("leave.notice", me=me))
+    _settle(root)
     print(f"[wrn] {me} left")
     return 0
 
@@ -927,22 +967,146 @@ def _reap(root: Path, minutes: float | None = None) -> list[str]:
             a["stale"] = True
             _write_json(root / "agents" / f"{n}.json", a)
             _release_agent(root, n, "stale")
-            for d in _items(root, "debates"):
-                if d["status"] == "open" and n in d["participants"]:
-                    d["participants"].remove(n)
-                    d["posts"].append({"by": "warren", "at": now_iso(), "body": _t("stale.removed", name=n)})
-                    if not d["participants"]:
-                        d.update(status="closed", outcome=_t("stale.all_closed"), closed_at=now_iso())
-                        d["posts"].append({"by": "warren", "at": now_iso(), "body": _t("stale.all_closed_post")})
-                    elif _consensus(root, d):
-                        agreed.append(d)
-                    _write_json(root / "debates" / f"{d['id']}.json", d)
+            _set_absent(root, n)
             reaped.append(n)
+        for d in _items(root, "debates"):
+            if reaped and d["status"] == "open" and all((_read_json(root / "agents" / f"{n}.json") or {"stale": True}).get("stale")
+                                                        for n in d["participants"]):
+                d.update(status="closed", outcome=_t("stale.all_closed"), closed_at=now_iso())
+                d["posts"].append({"by": "warren", "at": now_iso(), "body": _t("stale.all_closed_post")})
+                _write_json(root / "debates" / f"{d['id']}.json", d)
     for n in reaped:
         _notify(root, "warren", list(_agents(root)) + [USER], _t("stale.notice", name=n, minutes=minutes))
-    for d in agreed:
-        _notify(root, "warren", d["participants"] + [USER], _t("debate.agreed_short", id=d["id"], title=d["title"]), "debate", f"debate#{d['id']}")
+    _settle(root)
     return reaped
+
+
+# ── absence: agents that stop answering must not block a debate or a poll ─────
+
+_WAIT_CMD = re.compile(r"\bwrn(?:\.exe)?\s+(?:--dir\s+\S+\s+)?wait\b", re.I)
+
+
+def _last_active(root: Path, name: str, a: dict) -> datetime:
+    """Last real sign of work: a wrn command, a tool call seen by the hook, or a file change. Waiting is not work."""
+    last = _parse_iso(a.get("last_active") or a.get("last_seen") or a.get("joined_at") or now_iso())
+    try:
+        for r in reversed(_activity().read(root, agent=name, n=10)):
+            if not _WAIT_CMD.search(str(r.get("summary", ""))):
+                return max(last, _parse_iso(r.get("ts", "")))
+    except Exception:  # the activity log is a side feature
+        pass
+    return last
+
+
+def _present(d: dict, names: list[str]) -> list[str]:
+    return [n for n in names if n not in (d.get("absent") or {})]
+
+
+def _owed_items(root: Path) -> list[tuple[str, dict, list[str], datetime]]:
+    """Open debates and polls with the agents that still have to answer, and since when they could."""
+    out = []
+    for d in _items(root, "debates"):
+        if d["status"] == "open":
+            out.append(("debates", d, _owes(d), _parse_iso(d["revisions"][-1]["at"])))
+    for p in _items(root, "polls"):
+        if p["status"] == "open":
+            out.append(("polls", p, _poll_owes(p), _parse_iso(p.get("round_at") or p["at"])))
+    return out
+
+
+def _set_absent(root: Path, name: str) -> list[str]:
+    """Go on without `name` wherever its answer is still missing (caller holds the lock). An answer it gave still counts."""
+    ids = []
+    for kind, d, owes, _ in _owed_items(root):
+        if name in owes:
+            d.setdefault("absent", {})[name] = now_iso()
+            _write_json(root / kind / f"{d['id']}.json", d)
+            ids.append(f"{'D' if kind == 'debates' else 'P'}{d['id']}")
+    if ids:
+        ap = root / "agents" / f"{name}.json"
+        if a := _read_json(ap):
+            a["absent"] = True
+            _write_json(ap, a)
+    return ids
+
+
+def _sweep(root: Path) -> None:
+    """Ask silent agents that hold up a debate or poll whether they are working; no sign of life → absent.
+
+    Run by `wrn wait`, the file watcher and the debate/poll commands, so it happens without a daemon."""
+    minutes = float(_config(root).get("absent_minutes", DEFAULT_ABSENT_MIN))
+    now = datetime.now(UTC)
+    with _locked(root):
+        owed: dict[str, list[tuple[str, datetime]]] = {}
+        for kind, d, owes, since in _owed_items(root):
+            for n in owes:
+                owed.setdefault(n, []).append((f"{'D' if kind == 'debates' else 'P'}{d['id']}", since))
+        for n, items in owed.items():
+            if n == USER:
+                continue
+            ap = root / "agents" / f"{n}.json"
+            a = _read_json(ap)
+            if a and _parse_iso(a.get("busy_until") or "1970-01-01T00:00:00Z") > now:
+                continue
+            newest = max(since for _, since in items)
+            quiet_since = max(_last_active(root, n, a), newest) if a else newest
+            if a and not a.get("asked_at"):
+                if now - quiet_since >= timedelta(minutes=minutes / 2):
+                    a["asked_at"] = now_iso()
+                    _write_json(ap, a)
+                    _notify(root, "warren", [n], _t("absent.ask", items=", ".join(i for i, _ in items), minutes=f"{minutes:g}"), "ping")
+                continue
+            if a and _parse_iso(a["asked_at"]) < quiet_since:  # it worked, or something new opened, since we asked
+                a.pop("asked_at")
+                _write_json(ap, a)
+                continue
+            if a and now - _parse_iso(a["asked_at"]) < timedelta(minutes=minutes):
+                continue
+            ids = _set_absent(root, n)
+            who = {x for _, d, _, _ in _owed_items(root) for x in (d.get("participants") or d.get("voters") or [])}
+            _notify(root, "warren", [*sorted(who - {n}), n, USER], _t("absent.marked", name=n, items=", ".join(ids)))
+    _settle(root)
+
+
+def _settle(root: Path) -> None:
+    """Conclude every open debate and poll that has all the answers it is going to get."""
+    with _locked(root):
+        for d in _items(root, "debates"):
+            if d["status"] != "open":
+                continue
+            to = d["participants"] + [USER]
+            ref = f"debate#{d['id']}"
+            if _consensus(root, d):
+                _write_json(root / "debates" / f"{d['id']}.json", d)
+                hint = _t("debate.done_hint") if d["type"] == "done" else ""
+                _notify(root, "warren", to, _t("debate.agreed", id=d["id"], title=d["title"], note=_absent_note(d),
+                                               outcome=d["outcome"], hint=hint), "debate", ref)
+            elif not _owes(d) and not _verified(d) and _all_agree(d) and d.get("unverified") != len(d["revisions"]):
+                d["unverified"] = len(d["revisions"])
+                _write_json(root / "debates" / f"{d['id']}.json", d)
+                _notify(root, "warren", to, _t("debate.unverified", id=d["id"], title=d["title"], absent=_absent_note(d)), "debate", ref)
+        for p in _items(root, "polls"):
+            if p["status"] == "open":
+                _poll_settle(root, p)
+
+
+def _absent_note(d: dict) -> str:
+    return _t("absent.note", names=", ".join(d["absent"])) if d.get("absent") else ""
+
+
+def cmd_busy(root: Path, me: str | None, minutes: float) -> int:
+    """`wrn busy 30`: a long step without output is not absence."""
+    me = _require(root, me)
+    _touch(root, me)
+    minutes = min(max(minutes, 0), MAX_BUSY_MIN)
+    until = (datetime.now(UTC) + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with _locked(root):
+        ap = root / "agents" / f"{me}.json"
+        if a := _read_json(ap):
+            a["busy_until"] = until
+            _write_json(ap, a)
+    print(f"[wrn] {me} is busy until {until}: debates and polls wait for you until then")
+    return 0
 
 
 # ── messages ──────────────────────────────────────────────────────────────────
@@ -1092,10 +1256,11 @@ def cmd_wait(root: Path, me: str, timeout: float, poll: float, watch: str | None
         raise AstError("--rule2/--heartbeat-sec needs --watch <name> (who you are waiting on)")
     if watch:
         _require(root, watch, as_actor=False)
-    _touch(root, me)
+    _touch(root, me, active=False)
     if nowait:
         msgs = _consume_unread(root, me)
         if msgs:
+            _touch(root, me)
             _print_msgs(msgs)
             return 0
         return EXIT_TIMEOUT
@@ -1119,11 +1284,12 @@ def cmd_wait(root: Path, me: str, timeout: float, poll: float, watch: str | None
                     _touch(root, me)
                     return 0
             now = time.monotonic()
-            if now - last_touch >= 60:  # a waiting agent is alive; also clean up truly silent ones
+            if now - last_touch >= 20:  # a waiting agent is alive; also look after truly silent ones
                 last_touch = now
                 try:
-                    _touch(root, me)
+                    _touch(root, me, active=False)
                     _reap(root)
+                    _sweep(root)
                 except AstError as e:  # e.g. tunnel busy: housekeeping must not end the wait
                     sys.stderr.write(f"[wrn] {e}\n")
             if watch and watch != USER and not (root / "agents" / f"{watch}.json").exists():
@@ -1513,7 +1679,74 @@ def cmd_thread(root: Path, qid: int) -> int:
 # ── polls ─────────────────────────────────────────────────────────────────────
 
 def _tally(p: dict) -> dict[str, int]:
-    return {o: sum(v == o for v in p["votes"].values()) for o in p["options"]}
+    return {o: sum(v == o for v in p["votes"].values()) for o in p.get("runoff") or p["options"]}
+
+
+def _poll_owes(p: dict) -> list[str]:
+    return [v for v in _present(p, p["voters"]) if v not in p["votes"]]
+
+
+def _ballots(p: dict) -> str:
+    return "\n".join(f"- {v}: {c}" + (f" — {why}" if (why := (p.get("reasons") or {}).get(v)) else "") for v, c in p["votes"].items())
+
+
+def _poll_view(p: dict) -> str:
+    """Agents see how others voted only once the poll is decided, so that every vote is an independent judgement."""
+    lines = [f"P{p['id']} [{p['status']}] {p['title']} (by {p['by']})"]
+    if p["status"] == "open" and _is_agent_env():
+        lines.append("  " + _t("poll.options", options=", ".join(p.get("runoff") or p["options"]), n=len(p["votes"])))
+    else:
+        for o, n in _tally(p).items():
+            lines.append(f"  {o:20s} {n}  {', '.join(v for v, c in p['votes'].items() if c == o)}")
+        if any((p.get("reasons") or {}).values()):
+            lines.append(_ballots(p))
+    lines.append(_t("poll.missing", names=", ".join(_poll_owes(p)) or "-"))
+    if p.get("absent"):
+        lines.append("  " + _absent_note(p))
+    if p.get("decision"):
+        lines.append(_t("poll.decided_line", decision=p["decision"], by=p["decided_by"]))
+    return "\n".join(lines)
+
+
+def _poll_close(root: Path, p: dict, choice: str, by: str) -> None:
+    """Record the decision and tell everyone (caller holds the lock)."""
+    p.update(status="decided", decision=choice, decided_by=by)
+    _write_json(root / "polls" / f"{p['id']}.json", p)
+    tally = ", ".join(f"{o} {n}" for o, n in _tally(p).items())
+    detail = "\n".join(x for x in (_ballots(p), _absent_note(p)) if x)
+    _decide(root, f"P{p['id']}", p["title"], _t("poll.decision", choice=choice, tally=tally) + ("\n" + detail if detail else ""), by)
+    _notify(root, by, p["voters"] + [USER], _t("poll.decided", id=p["id"], title=p["title"], decision=choice)
+            + f" ({tally})" + ("\n" + detail if detail else ""), "poll", f"P{p['id']}")
+
+
+def _poll_settle(root: Path, p: dict) -> None:
+    """The votes decide, not the creator: majority wins once everyone present has voted (caller holds the lock).
+
+    A tie shares the reasons and goes to one run-off between the leaders; a second tie, or a poll that fewer than
+    two agents answered, goes to the user."""
+    if _poll_owes(p) or not p["votes"]:
+        stuck = "alone" if not _poll_owes(p) and not p["votes"] else None
+    elif len(p["votes"]) < 2:
+        stuck = "alone"
+    else:
+        tally = _tally(p)
+        leaders = [o for o, n in tally.items() if n == max(tally.values())]
+        if len(leaders) == 1:
+            _poll_close(root, p, leaders[0], _t("poll.by_vote"))
+            return
+        stuck = "tie" if p.get("runoff") else None
+        if not stuck:
+            why = _ballots(p)
+            p.setdefault("rounds", []).append({"votes": p["votes"], "reasons": p.get("reasons") or {}})
+            p.update(runoff=leaders, votes={}, reasons={}, round_at=now_iso())
+            _write_json(root / "polls" / f"{p['id']}.json", p)
+            _notify(root, "warren", p["voters"] + [USER], _t("poll.runoff", id=p["id"], title=p["title"], options=", ".join(leaders), why=why),
+                    "poll", f"P{p['id']}")
+            return
+    if stuck and p.get("stuck") != stuck:
+        p["stuck"] = stuck
+        _write_json(root / "polls" / f"{p['id']}.json", p)
+        _notify(root, "warren", [p["by"], USER], _t(f"poll.stuck_{stuck}", id=p["id"], title=p["title"], why=_ballots(p)), "poll", f"P{p['id']}")
 
 
 def cmd_poll(root: Path, a: argparse.Namespace) -> int:
@@ -1524,61 +1757,60 @@ def cmd_poll(root: Path, a: argparse.Namespace) -> int:
                   + (f"  → {p['decision']}" if p.get("decision") else ""))
         return 0
     if act == "show":
-        _, p = _item(root, "polls", a.id, "poll")
-        print(f"P{p['id']} [{p['status']}] {p['title']} (by {p['by']})")
-        for o, n in _tally(p).items():
-            who = ", ".join(v for v, c in p["votes"].items() if c == o)
-            print(f"  {o:20s} {n}  {who}")
-        missing = [v for v in p["voters"] if v not in p["votes"]]
-        print(_t("poll.missing", names=", ".join(missing) or "-")
-              + (_t("poll.decided_line", decision=p["decision"], by=p["decided_by"]) if p.get("decision") else ""))
+        print(_poll_view(_item(root, "polls", a.id, "poll")[1]))
         return 0
     me = _require(root, a.me)
     _touch(root, me)
     if act == "create":
-        options = [o.strip() for o in a.options.split(",") if o.strip()]
+        options = list(dict.fromkeys(o.strip() for o in a.options.split(",") if o.strip()))
         if len(options) < 2:
             raise AstError("a poll needs at least 2 --options")
         voters = [n for n, x in _agents(root).items() if not x.get("stale")] if a.to == "all" else _recipients(root, me, a.to) + [me]
+        voters = [v for v in voters if v != USER and not _is_helper(root, v)]
+        if len(voters) < 2:
+            raise AstError("a poll needs at least 2 agents to vote")
         with _locked(root):
             pid = _next_id(root / "polls")
-            _write_json(root / "polls" / f"{pid}.json", {"id": pid, "title": a.title, "options": options, "by": me,
-                                                         "at": now_iso(), "voters": voters, "votes": {}, "status": "open"})
+            _write_json(root / "polls" / f"{pid}.json", {"id": pid, "title": a.title, "options": options, "by": me, "at": now_iso(),
+                                                         "voters": voters, "votes": {}, "reasons": {}, "status": "open"})
         _notify(root, me, voters, _t("poll.created", id=pid, title=a.title, options=", ".join(options)), "poll", f"P{pid}")
-        print(f"[wrn] poll P{pid} created")
+        print(f"[wrn] poll P{pid} created; vote too: `wrn poll vote {pid} <option> --body \"why\"`")
         return 0
     with _locked(root):
         path, p = _item(root, "polls", a.id, "poll")
         if p["status"] != "open":
             raise AstError(f"P{p['id']} is already decided: {p['decision']}", EXIT_CONFLICT)
+        left = p.get("runoff") or p["options"]
         if act == "vote":
-            if a.option not in p["options"]:
-                raise AstError(f"choose one of: {', '.join(p['options'])}")
+            _forbid_helper(root, me, "poll vote")
+            if a.option not in left:
+                raise AstError(f"choose one of: {', '.join(left)}")
+            why = _body(a, required=False).strip()
+            if not why and me != USER:
+                raise AstError("a vote needs its reason", hint=f'wrn poll vote {p["id"]} {a.option} --body "why, and what you checked"')
             if me not in p["voters"]:
                 p["voters"].append(me)
             p["votes"][me] = a.option
+            p.setdefault("reasons", {})[me] = why
             _write_json(path, p)
-            complete = all(v in p["votes"] for v in p["voters"])
+            print(f"[wrn] voted {a.option} on P{p['id']}")
         else:  # decide
-            if me not in (p["by"], USER):
-                raise AstError("only the poll creator or the user can decide", EXIT_CONFLICT)
+            if me != USER:
+                raise AstError("a poll is decided by its votes; only the user can settle it early", EXIT_CONFLICT,
+                               hint=f"still missing: {', '.join(_poll_owes(p)) or '-'}")
             choice = a.option
             if not choice:
-                tally = sorted(_tally(p).items(), key=lambda kv: -kv[1])
-                if len(tally) > 1 and tally[0][1] == tally[1][1]:
-                    raise AstError(f"tie ({tally[0][0]} vs {tally[1][0]}); pass the option to decide")
-                choice = tally[0][0]
+                tally = _tally(p)
+                leaders = [o for o, n in tally.items() if n == max(tally.values())]
+                if len(leaders) > 1:
+                    raise AstError(f"tie ({' vs '.join(leaders)}); pass the option to decide")
+                choice = leaders[0]
             if choice not in p["options"]:
                 raise AstError(f"choose one of: {', '.join(p['options'])}")
-            p.update(status="decided", decision=choice, decided_by=me)
-            _write_json(path, p)
-            _decide(root, f"P{p['id']}", p["title"], _t("poll.decision", choice=choice, tally=_tally(p)), me)
-    if act == "vote":
-        print(f"[wrn] voted {a.option} on P{p['id']}")
-        if complete:
-            _notify(root, "warren", [p["by"], USER], _t("poll.all_voted", id=p["id"], tally=_tally(p)), "poll", f"P{p['id']}")
-    else:
-        _notify(root, me, p["voters"] + [USER], _t("poll.decided", id=p["id"], title=p["title"], decision=p["decision"]), "poll", f"P{p['id']}")
+            _poll_close(root, p, choice, USER)
+            print(f"[wrn] P{p['id']} decided: {p['decision']}")
+    _sweep(root)
+    if act == "vote" and (p := _item(root, "polls", a.id, "poll")[1]).get("decision"):
         print(f"[wrn] P{p['id']} decided: {p['decision']}")
     return 0
 
@@ -1587,20 +1819,33 @@ def cmd_poll(root: Path, a: argparse.Namespace) -> int:
 
 def _owes(d: dict) -> list[str]:
     rev = len(d["revisions"])
-    return [n for n in d["participants"] if d["stances"].get(n, {}).get("rev") != rev]
+    return [n for n in _present(d, d["participants"]) if d["stances"].get(n, {}).get("rev") != rev]
+
+
+def _agreeing(d: dict) -> list[str]:
+    rev = len(d["revisions"])
+    return [n for n in _present(d, d["participants"]) if d["stances"].get(n, {}).get("rev") == rev and d["stances"][n]["stance"] == "agree"]
+
+
+def _all_agree(d: dict) -> bool:
+    return len(_agreeing(d)) == len(_present(d, d["participants"]))
+
+
+def _verified(d: dict) -> bool:
+    """Somebody other than the author of the current proposal checked it."""
+    return any(n != d["revisions"][-1]["by"] for n in _agreeing(d))
 
 
 def _consensus(root: Path, d: dict) -> bool:
-    """Mark agreed when every participant agrees with the current revision (caller holds the lock)."""
-    rev = len(d["revisions"])
-    if d["status"] != "open" or not d["participants"]:
+    """Mark agreed when every participant that is present agrees with the current revision, and at least one of them
+    did not write it (caller holds the lock). Absent agents never block, but silence is never counted as agreement."""
+    if d["status"] != "open" or not _all_agree(d) or not _verified(d):
         return False
-    if all(d["stances"].get(n, {}).get("rev") == rev and d["stances"][n]["stance"] == "agree" for n in d["participants"]):
-        d.update(status="agreed", outcome=d["revisions"][-1]["text"], closed_at=now_iso())
-        _decide(root, f"debate#{d['id']} ({d['type']})", d["title"],
-                _t("debate.consensus", names=", ".join(d["participants"]), outcome=d["outcome"]), _t("debate.consensus_by"))
-        return True
-    return False
+    d.update(status="agreed", outcome=d["revisions"][-1]["text"], closed_at=now_iso())
+    note = _absent_note(d)
+    _decide(root, f"debate#{d['id']} ({d['type']})", d["title"],
+            _t("debate.consensus", names=", ".join(_agreeing(d)), outcome=(note + "\n\n" if note else "") + d["outcome"]), _t("debate.consensus_by"))
+    return True
 
 
 def _debate_view(d: dict) -> str:
@@ -1609,7 +1854,9 @@ def _debate_view(d: dict) -> str:
              _t("debate.current", rev=rev, by=d["revisions"][-1]["by"]), d["revisions"][-1]["text"], "", _t("debate.stances")]
     for n in d["participants"]:
         s = d["stances"].get(n)
-        if not s or s["rev"] != rev:
+        if n in (d.get("absent") or {}):
+            lines.append(f"  {n:14s} {_t('debate.absent')}")
+        elif not s or s["rev"] != rev:
             lines.append(f"  {n:14s} {_t('debate.owed')}")
         else:
             lines.append(f"  {n:14s} {s['stance']:7s} {s.get('reason', '')}")
@@ -1663,6 +1910,8 @@ def cmd_debate(root: Path, a: argparse.Namespace) -> int:
         path, d = _item(root, "debates", a.id, "debate")
         if d["status"] != "open":
             raise AstError(f"D{d['id']} is already {d['status']}", EXIT_CONFLICT)
+        if d.get("unverified") and act in ("agree", "object") and me not in (USER, *d["participants"]) and not _is_helper(root, me):
+            d["participants"].append(me)  # nobody was left to check it: any other agent may step in
         if act == "close":
             if me != USER:
                 raise AstError("only the user can force-close a debate", EXIT_CONFLICT)
@@ -1696,10 +1945,12 @@ def cmd_debate(root: Path, a: argparse.Namespace) -> int:
         _write_json(path, d)
     if agreed:
         done_hint = _t("debate.done_hint") if d["type"] == "done" else ""
+        note = "\n".join(x for x in (note, _absent_note(d)) if x)
         _notify(root, me, d["participants"] + [USER], _t("debate.agreed", id=d["id"], title=d["title"], note=note, outcome=d["outcome"], hint=done_hint), "debate", f"debate#{d['id']}")
     else:
         _notify(root, me, d["participants"] + [USER], _t("debate.update", id=d["id"], title=d["title"], note=note), "debate", f"debate#{d['id']}")
-    print(_debate_view(d))
+    _sweep(root)
+    print(_debate_view(_item(root, "debates", d["id"], "debate")[1]))
     return 0
 
 
@@ -2046,13 +2297,16 @@ def cmd_hook(stdin_text: str, kind: str | None = None, event: str | None = None)
         if not me:
             return 0
         set_lang(root)
-        _touch(root, me)
+        inp = ev.get("tool_input")
+        _touch(root, me, active=not _WAIT_CMD.search(str(inp.get("command", "")) if isinstance(inp, dict) else ""))
         if name == "Stop":
             debates = [d for d in _items(root, "debates") if d["status"] == "open" and me in d["participants"]]
             owed = [d for d in debates if me in _owes(d)]
             if owed:
                 reason = "\n\n".join(_debate_view(d) for d in owed)
                 reason = _t("hook.owed", me=me, views=reason)
+            elif votes := [p for p in _items(root, "polls") if p["status"] == "open" and me in _poll_owes(p)]:
+                reason = _t("hook.owed_poll", me=me, views="\n\n".join(_poll_view(p) for p in votes))
             elif debates and not _is_waiting(root, me):
                 reason = _t("hook.open_debates", ids=", ".join("D" + str(d["id"]) for d in debates), me=me)
             elif not _is_waiting(root, me) and (msgs := _consume_unread(root, me)):
@@ -2512,7 +2766,7 @@ class _Parser(argparse.ArgumentParser):
 CMD_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Core", ("setup", "join", "rule", "status", "send", "check", "wait", "task", "review", "ask", "answer",
               "resolve", "forum", "thread", "poll", "debate", "lock", "worktree", "progress", "progress-log",
-              "log", "decisions", "say", "floor", "agents", "leave", "reap", "doctor", "version")),
+              "log", "decisions", "say", "floor", "agents", "leave", "busy", "reap", "doctor", "version")),
     ("Optional", ("graph", "activity", "watch", "shell", "hook", "hook-install", "serve", "app", "mcp",
                   "helper", "completion")),
 )
@@ -2536,6 +2790,8 @@ CMD_HELP: dict[str, tuple[str, str]] = {
     "log": ("Show the conversation transcript (all messages).", "wrn log -n 20\nwrn log -f"),
     "reap": ("Mark agents silent for longer than stale_minutes as stale and free what they hold.",
              "wrn reap\nwrn reap --minutes 30"),
+    "busy": ("Tell Warren that you are in one long step (default 30 minutes, at most 120), so debates and polls keep waiting "
+             "for you instead of marking you absent.", "wrn busy 45 --for claude1"),
     "decisions": ("Show the agreed decisions (DECISIONS.md).", "wrn decisions --tail 5"),
     "send": ("Send a message to one agent, several (a,b), everyone with a kind or role (@role), all, or the user.",
              'wrn send --from claude1 --to gemini1 --body "PR ready"\n'
@@ -2559,8 +2815,9 @@ CMD_HELP: dict[str, tuple[str, str]] = {
     "resolve": ("Mark a question resolved (author or user), optionally accepting an answer.", "wrn resolve 2 --from claude1 --accept 1"),
     "forum": ("List forum questions.", "wrn forum\nwrn forum --open"),
     "thread": ("Show a question with all its answers.", "wrn thread 2"),
-    "poll": ("Quick votes; the creator or the user decides.",
-             'wrn poll create "Name?" --options a,b,c --from claude1\nwrn poll vote 1 b --from gemini1\nwrn poll decide 1 --from claude1'),
+    "poll": ("Choose between options. Everyone votes with a reason, and the majority decides once all present agents have "
+             "voted. A tie goes to one run-off; after a second tie the user decides.",
+             'wrn poll create "Name?" --options a,b,c --from claude1\nwrn poll vote 1 b --from gemini1 --body "shorter, not taken"\nwrn poll show 1'),
     "debate": ("Decisions that need EVERY participant to agree (e.g. ending the session). "
                "Agreement is recorded in DECISIONS.md.",
                'wrn debate open "Use pg" --from claude1 --body "because..."\n'
@@ -2856,6 +3113,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = add_sub(sub, "log", help="show the conversation transcript")
     p.add_argument("-n", type=int, default=40)
     p.add_argument("-f", "--follow", action="store_true")
+    p = add_sub(sub, "busy", help="say that a long step is running, so debates and polls wait for you")
+    p.add_argument("minutes", type=float, nargs="?", default=30)
+    me_arg(p)
     p = add_sub(sub, "reap", help="mark silent agents stale and free what they hold")
     p.add_argument("--minutes", type=float, default=None, help="default: config stale_minutes or 120")
     p = add_sub(sub, "decisions", help="show DECISIONS.md")
@@ -2939,7 +3199,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--open", action="store_true")
     add_sub(sub, "thread", help="show a question with answers").add_argument("id", type=_item_id)
 
-    p = add_sub(sub, "poll", help="quick votes; creator or user decides")
+    p = add_sub(sub, "poll", help="choose between options by majority vote, with reasons")
     psub = p.add_subparsers(dest="action", required=True)
     pp = add_sub(psub, "create")
     pp.add_argument("title")
@@ -2950,6 +3210,7 @@ def build_parser() -> argparse.ArgumentParser:
     pp.add_argument("id", type=_item_id)
     pp.add_argument("option")
     me_arg(pp)
+    body_args(pp, optional=True)
     pp = add_sub(psub, "decide")
     pp.add_argument("id", type=_item_id)
     pp.add_argument("option", nargs="?", default=None)
@@ -3147,6 +3408,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_status(root, reap=a.reap)
         if c == "log":
             return cmd_log(root, a.n, a.follow)
+        if c == "busy":
+            return cmd_busy(root, a.me, a.minutes)
         if c == "reap":
             reaped = _reap(root, a.minutes)
             print(f"[wrn] stale: {', '.join(reaped) or '-'}")

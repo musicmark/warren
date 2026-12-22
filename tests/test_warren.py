@@ -233,14 +233,13 @@ def test_role_routing_poll_and_decisions(proj: Path) -> None:
     assert wrn(proj, "send", "--from", "claude", "--to", "@codex role", "--body", "role route").returncode == 0
     assert wrn(proj, "send", "--from", "claude", "--to", "@nobody", "--body", "x").returncode == 2
     wrn(proj, "poll", "create", "DB", "--from", "claude", "--options", "sqlite,pg")
-    wrn(proj, "poll", "vote", "1", "pg", "--from", "gemini")
-    assert wrn(proj, "poll", "vote", "1", "mongo", "--from", "codex").returncode == 2
-    wrn(proj, "poll", "vote", "1", "sqlite", "--from", "codex")
-    assert wrn(proj, "poll", "decide", "1", "--from", "gemini").returncode == 3  # not creator/user
-    assert wrn(proj, "poll", "decide", "1", "--from", "claude").returncode == 2  # tie
-    wrn(proj, "poll", "vote", "1", "pg", "--from", "claude")
-    assert any("전원 투표 완료" in m["body"] for m in box(proj, "user"))
-    assert wrn(proj, "poll", "decide", "1", "--from", "user").returncode == 0
+    wrn(proj, "poll", "vote", "1", "pg", "--from", "gemini", "--body", "joins")
+    assert wrn(proj, "poll", "vote", "1", "mongo", "--from", "codex", "--body", "x").returncode == 2
+    wrn(proj, "poll", "vote", "1", "sqlite", "--from", "codex", "--body", "no server")
+    assert wrn(proj, "poll", "decide", "1", "sqlite", "--from", "claude").returncode == 3  # not even the creator
+    wrn(proj, "poll", "vote", "1", "pg", "--from", "claude", "--body", "we need joins")
+    assert any("확정" in m["body"] and "pg" in m["body"] and "no server" in m["body"] for m in box(proj, "user"))
+    assert wrn(proj, "poll", "vote", "1", "pg", "--from", "claude", "--body", "late").returncode == 3
     assert "결정: pg" in wrn(proj, "decisions").stdout
 
 

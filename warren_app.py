@@ -181,7 +181,7 @@ APP_TEXT: dict[str, dict] = {
         "debates": "Debates", "questions": "Questions", "polls": "Polls", "reviews": "Reviews",
         "no.debates": "No debates", "no.questions": "No questions", "no.polls": "No polls", "no.reviews": "No reviews",
         "d.open": "open", "d.agreed": "agreed", "d.type.done": "end session", "d.rev": "proposal {n}",
-        "s.agree": "agrees", "s.object": "objects", "s.pending": "pending",
+        "s.agree": "agrees", "s.object": "objects", "s.pending": "pending", "s.absent": "absent",
         "q.open": "open", "q.resolved": "resolved", "q.answers": "{n} answers",
         "poll.open": "open", "poll.decided": "decided", "poll.votes": "{n}/{m} voted",
         "f.agent": "All agents", "f.tool": "All tools", "f.src": "All sources", "f.blocked": "Blocked only",
@@ -231,7 +231,7 @@ APP_TEXT: dict[str, dict] = {
         "debates": "토론", "questions": "질문", "polls": "투표", "reviews": "리뷰",
         "no.debates": "토론 없음", "no.questions": "질문 없음", "no.polls": "투표 없음", "no.reviews": "리뷰 없음",
         "d.open": "진행 중", "d.agreed": "합의됨", "d.type.done": "종료 합의", "d.rev": "안 {n}",
-        "s.agree": "동의", "s.object": "반대", "s.pending": "대기",
+        "s.agree": "동의", "s.object": "반대", "s.pending": "대기", "s.absent": "불참",
         "q.open": "열림", "q.resolved": "해결", "q.answers": "답변 {n}",
         "poll.open": "진행 중", "poll.decided": "확정", "poll.votes": "{n}/{m}명",
         "f.agent": "모든 에이전트", "f.tool": "모든 도구", "f.src": "모든 출처", "f.blocked": "차단만",
@@ -394,7 +394,7 @@ textarea:focus,select:focus{outline:2px solid var(--acc);outline-offset:-1px}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:16px;align-items:start}
 h2{font-size:13px;margin:0 0 10px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
 .st{display:inline-flex;gap:4px;align-items:center;font-size:12px;padding:2px 8px;border-radius:9px;background:var(--chip)}
-.st.agree{color:var(--ok)}.st.object{color:var(--bad)}.st.pending{color:var(--mut)}
+.st.agree{color:var(--ok)}.st.object{color:var(--bad)}.st.pending{color:var(--mut)}.st.absent{color:var(--mut);text-decoration:line-through}
 .track{height:6px;border-radius:3px;background:var(--chip);margin-top:3px;overflow:hidden}.bar{height:100%;background:var(--acc)}
 .filters{display:flex;gap:8px;margin-bottom:12px;align-items:center;flex-wrap:wrap;font-size:13px}
 select{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px 8px}
@@ -538,7 +538,7 @@ function renderTasks(){patch($('v-tasks'),S.tasks,()=>S.tasks.length?h('div',{cl
     (t.after||[]).length?h('span',{class:'tag'},tr('after',{ids:t.after.join(', #')})):null,t.updated_at||t.created_at?tm(t.updated_at||t.created_at,'ago','tag'):null),
    t.body?h('div',{class:'x'},t.body.length>240?t.body.slice(0,240)+'…':t.body):null)):h('div',{class:'colempty'},'—'))}))
   :h('div',{class:'empty'},...rich(tr('empty.tasks'))))}
-function stance(d,n){const s=(d.stances||{})[n];if(!s||s.rev!==d.rev)return'pending';return s.stance}
+function stance(d,n){if((d.absent||{})[n])return'absent';const s=(d.stances||{})[n];if(!s||s.rev!==d.rev)return'pending';return s.stance}
 function renderTalk(){patch($('v-talk'),[S.debates,S.questions,S.polls,S.reviews],()=>{
  const ds=[...S.debates].sort((a,b)=>(a.status==='open'?0:1)-(b.status==='open'?0:1)||b.id-a.id);
  const sec=(title,items,none,fn)=>h('div',{},h('h2',{},title),items.length?items.map(fn):h('div',{class:'colempty'},none));
@@ -553,7 +553,7 @@ function renderTalk(){patch($('v-talk'),[S.debates,S.questions,S.polls,S.reviews
   sec(tr('polls'),[...S.polls].reverse(),tr('no.polls'),p=>{const votes=Object.values(p.votes||{});const tot=Math.max(1,votes.length);
    return h('div',{class:'card'},h('div',{class:'t'},`P${p.id} ${p.title}`),h('div',{class:'m'},h('span',{class:'tag '+(p.status==='open'?'warn':'ok')},p.status==='open'?tr('poll.open'):tr('poll.decided')+(p.decision?': '+p.decision:'')),
     h('span',{class:'tag'},tr('poll.votes',{n:votes.length,m:(p.voters||[]).length}))),
-    (p.options||[]).map(o=>{const c=votes.filter(x=>x===o).length;return h('div',{class:'x'},`${o} — ${c}`,h('div',{class:'track'},h('div',{class:'bar',style:`width:${Math.round(c/tot*100)}%`})))}))}),
+    (p.runoff||p.options||[]).map(o=>{const c=votes.filter(x=>x===o).length;return h('div',{class:'x'},`${o} — ${c}`,h('div',{class:'track'},h('div',{class:'bar',style:`width:${Math.round(c/tot*100)}%`})))}))}),
   sec(tr('reviews'),[...S.reviews].reverse(),tr('no.reviews'),r=>h('div',{class:'card'},h('div',{class:'t'},`R${r.id} ${r.by||''} → ${(r.reviewers||[]).join(', ')}`),
    h('div',{class:'m'},h('span',{class:'tag '+(r.status==='pending'?'warn':r.status==='approved'?'ok':'bad')},r.status),r.commit?h('span',{class:'tag'},String(r.commit).slice(0,10)):null,r.task?h('span',{class:'tag'},'#'+r.task):null),
    r.body?h('div',{class:'x'},r.body):null)))})}

@@ -74,7 +74,8 @@ def test_review_list_and_show(proj: Path) -> None:
 
 def test_poll_list_and_show(proj: Path) -> None:
     wrn(proj, "poll", "create", "Lang", "--from", "claude", "--options", "py,go")
-    wrn(proj, "poll", "vote", "1", "go", "--from", "gemini")
+    assert wrn(proj, "poll", "vote", "1", "go", "--from", "gemini").returncode == 2  # a vote needs its reason
+    assert wrn(proj, "poll", "vote", "1", "go", "--from", "gemini", "--body", "one binary").returncode == 0
     assert "P1" in wrn(proj, "poll", "list").stdout and "1/3" in wrn(proj, "poll", "list").stdout
     shown = wrn(proj, "poll", "show", "1").stdout
     assert "go" in shown and "gemini" in shown and "codex" in shown  # codex still owes a vote
