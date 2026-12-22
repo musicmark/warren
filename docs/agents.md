@@ -52,7 +52,7 @@ This registers `wrn hook` for four events:
 
 | Event | What Warren does |
 |---|---|
-| `PreToolUse` | Records the call. Refuses an edit/write to a file another agent holds, naming the owner; otherwise claims the file for this agent. |
+| `PreToolUse` | Records the call. Refuses an edit/write that would change lines another agent is working on (or a file it locked), naming the owner; otherwise claims the changed lines for this agent. |
 | `PostToolUse` | Records the result, then injects any unread Warren mail into Claude's context (marked read). |
 | `UserPromptSubmit` | Injects unread mail when you type something. |
 | `Stop` | Blocks the stop while Claude owes a vote or a stance in an open debate, or while a debate it is in is still open and no `wrn wait` is running for it, or when mail arrived at the last moment. |

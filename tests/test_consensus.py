@@ -24,7 +24,7 @@ def later(proj: Path, minutes: float, keep: tuple[str, ...] = ()) -> None:
             return t.strftime("%Y-%m-%dT%H:%M:%SZ")
         return v
 
-    for f in (*w.glob("agents/*.json"), *w.glob("debates/*.json"), *w.glob("polls/*.json"), w / "locks.json"):
+    for f in (*w.glob("agents/*.json"), *w.glob("debates/*.json"), *w.glob("polls/*.json"), w / "locks.json", w / "waiting.json"):
         if f.exists():
             f.write_text(json.dumps(shift(read_json(f))), encoding="utf-8")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

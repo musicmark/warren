@@ -13,9 +13,14 @@ A smaller Warren: less to read for every agent, and decisions that can neither h
 
 ### Added
 
-- **Automatic file locks.** With a hook, editing a file claims it until the task is done or the file is left alone for 10
-  minutes (`auto_lock_minutes`; `0` turns it off). Another agent's edit is refused before it happens. Edits that bypass a
-  lock, and edits of the same file in two worktrees, are reported to both agents.
+- **Automatic locks on lines, not files.** With a hook, the lines an agent writes are protected until its task is done or it
+  leaves the file alone for 10 minutes (`auto_lock_minutes`; `0` turns it off), or 2 minutes when somebody waits. Another
+  agent can edit the rest of the file; an edit or a whole-file write that would undo those lines is refused before it
+  happens, and the refused agent is told when the file is free. Tools whose edits Warren cannot read lock the whole file.
+  Edits that bypass a lock, and edits of the same file in two worktrees, are reported to both agents.
+- **A vanished agent gives its work back.** When somebody wants its task or file and it stays silent, it is asked, then
+  marked absent: its tasks reopen, its locks end, and new polls and debates no longer wait for it until it is active again.
+- `wrn inbox` works as `wrn check`.
 - `wrn busy <minutes>` announces a long silent step.
 - `wrn help <topic>`. The first poll, debate, review or question an agent receives explains itself, once per session.
 - Extensions: a program `wrn-foo` on `PATH` runs as `wrn foo`.

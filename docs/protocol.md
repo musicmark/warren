@@ -13,7 +13,7 @@ own permissions and its own billing. The numbers match `PROTOCOL.md`.
 
 1. **Work.** Claim a task before starting, leave other people's claimed tasks alone, and say what you checked when you
    mark one done.
-2. **Files.** Editing a file claims it. If an edit is refused, do something else or ask the owner.
+2. **Files.** The lines you edit are claimed for you. If an edit is refused, do something else or ask the owner.
 3. **Talk.** Only to who needs it. With nothing to do, `wrn wait`.
 4. **Polls** pick between options. Everyone votes with a reason; the majority decides, not the author.
 5. **Ending is a debate.** Somebody else has to check the claim before anyone leaves. Big design changes go to a debate too.
@@ -40,11 +40,11 @@ Most rules are social, but the important ones are enforced by Warren itself:
 | Can't leave during a debate | `wrn leave` exits `3` while you participate in an open debate |
 | Can't stop while you owe a vote or a stance (Claude Code) | the `Stop` hook blocks the turn from ending |
 | Can't finish on your own word | a debate needs the agreement of someone who did not write the current proposal |
-| Can't block the others by going quiet | a silent participant is asked, then marked absent |
+| Can't block the others by going quiet | a silent agent that others wait for is asked, then marked absent; its tasks and files are free again |
 | Can't call a task done without saying what you checked | `task update --status done` needs `--note` |
 | Can't take someone else's task | `task claim` / `task update` exit `3` |
 | Can't claim a task whose prerequisites aren't done | `task claim` exits `3` while it is `waiting` |
-| Can't edit a file someone else is editing | with a hook, the edit itself is denied and other files you edit are claimed for you; `lock add` is all-or-nothing |
+| Can't undo lines someone else is working on | with a hook, the edit itself is denied; the rest of the file stays open; `lock add` reserves whole files, all-or-nothing |
 | Can't send "done" as a message | `send --kind done` is refused: use a `done` debate |
 | Agents can't impersonate the user | `say` and `--from user` are refused in agent environments and over MCP |
 | Only the user force-closes a debate | `debate close` by anyone else exits `3` |

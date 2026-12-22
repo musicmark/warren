@@ -449,6 +449,59 @@ def _raw_files(inp) -> list[str]:
     return out
 
 
+def _patch(inp) -> str | None:
+    """The text of a Codex-style patch in a tool's input."""
+    for v in inp.values() if isinstance(inp, dict) else [inp]:
+        if isinstance(v, str) and "*** Begin Patch" in v:
+            return v
+    return None
+
+
+def _patch_edits(patch: str, file: str) -> list[tuple[str, str, bool]] | None:
+    """The hunks of one updated file as (old, new) texts; None for added, deleted, moved or unclear ones."""
+    edits: list[tuple[str, str, bool]] = []
+    for sec in re.split(r"^(?=\*\*\* (?:Update|Add|Delete) File: )", patch, flags=re.M)[1:]:
+        head, _, body = sec.partition("\n")
+        name = head.split(": ", 1)[1].strip().replace("\\", "/")
+        if name != file and not name.endswith("/" + file):
+            continue
+        if not head.startswith("*** Update") or "*** Move to:" in body:
+            return None
+        for hunk in re.split(r"^@@.*\n?", body, flags=re.M):
+            lines = [x for x in hunk.split("\n") if x[:1] in (" ", "-", "+")]
+            if lines:
+                edits.append(("\n".join(x[1:] for x in lines if x[0] != "+"), "\n".join(x[1:] for x in lines if x[0] != "-"), False))
+    return edits or None
+
+
+def after_edit(raw: str, inp, text: str, file: str) -> str | bool | None:
+    """`text` as it will be after this tool call; None: cannot tell, False: the edit does not match the text."""
+    if (patch := _patch(inp)) is not None:
+        edits = _patch_edits(patch, file)
+    elif not isinstance(inp, dict):
+        return None
+    elif norm_tool(raw) == "write":
+        new = _get(inp, "content", "file_text", "contents", "CodeContent")
+        return new.replace("\r\n", "\n") if isinstance(new, str) else None
+    else:
+        chunks = _get(inp, "edits", "ReplacementChunks")
+        edits = []
+        for c in chunks if isinstance(chunks, list) else [inp]:
+            old = _get(c, "old_string", "old_str", "oldString", "TargetContent")
+            new = next((c[k] for k in ("new_string", "new_str", "newString", "ReplacementContent") if k in c), None) if isinstance(c, dict) else None
+            if not isinstance(old, str) or not isinstance(new, str):
+                return None
+            edits.append((old, new, bool(_get(c, "replace_all", "replaceAll", "AllowMultiple"))))
+    if not edits:
+        return None
+    for old, new, every in edits:
+        old, new = old.replace("\r\n", "\n"), new.replace("\r\n", "\n")
+        if not old or old not in text:
+            return False
+        text = text.replace(old, new) if every else text.replace(old, new, 1)
+    return text
+
+
 def _rel(root: Path, cwd: str, f: str) -> str:
     if f.startswith("file://"):
         f = f[7:]
@@ -606,9 +659,13 @@ def _handle(stdin_text: str, kind: str, event_arg: str | None) -> tuple[str | No
     reply = _allow_reply(kind, e["phase"])
     if e["phase"] == "pre" and agent and e["tool"] in ("edit", "write") and files:
         W.set_lang(root)
-        if reason := W.edit_guard(root, agent, files, _in_worktree(root, e["cwd"], _raw_files(e["input"]))):
+        def preview(f: str, text: str):
+            return after_edit(e["raw"], e["input"], text, f) if len(files) == 1 or isinstance(_patch(e["input"]), str) else None
+        if reason := W.edit_guard(root, agent, files, _in_worktree(root, e["cwd"], _raw_files(e["input"])), preview):
             rec["blocked"] = True
             reply = _deny_reply(kind, reason)
+    elif e["phase"] == "post" and agent and e["tool"] in ("edit", "write") and files:
+        W.edit_done(root, agent, files)
     append(root, rec)
     return reply
 
@@ -1081,10 +1138,10 @@ def _watch_tick(root: Path, project: Path, snaps: dict, recent, idle_since: floa
         by_agent: dict[str, list[str]] = {}
         for rel in changed:
             who = owner or recent.who(rel, locks)
-            held = None if owner else (locks.get(rel) or {}).get("owner")
-            if held and who in agents and who != held and time.time() - recent.told.get((rel, who), 0) > 600:
+            held = [] if owner else W._holders(locks.get(rel))
+            if held and who in agents and who not in held and time.time() - recent.told.get((rel, who), 0) > 600:
                 recent.told[(rel, who)] = time.time()  # an agent without a hook (or a script) got past the lock
-                W._notify(root, "warren", [held, who], W._t("lock.changed", path=rel, owner=held, by=who))
+                W._notify(root, "warren", [*held, who], W._t("lock.changed", path=rel, owner=", ".join(held), by=who))
             by_agent.setdefault(who, []).append(rel)
         for who, files in by_agent.items():
             stats = _numstat(base, files, codes)

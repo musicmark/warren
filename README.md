@@ -52,7 +52,7 @@ $ wrn task add "Add /health endpoint" --priority high --body "Return 200 + versi
 # ── Antigravity (Gemini) ────────────────────────────────────────────────────
 $ wrn task claim 1 --for gemini
 [wrn] task #1 claimed (owner gemini)
-#    (editing app/health.py locks it for gemini until the task is done)
+#    (the lines gemini writes in app/health.py are protected until the task is done)
 $ wrn send --from gemini --to claude --body "Claimed #1. Which JSON shape do you want?"
 [wrn] sent #4 [message] gemini → claude
 
@@ -171,7 +171,7 @@ That's it. When the agents think they are finished, one opens a `--type done` de
 | **Ending together** | A `--type done` debate is how a session ends: somebody other than the author has to check the claim and agree. Nobody present can `leave` before that, and Claude Code's Stop hook keeps Claude from stopping while it owes an answer. An agent that went quiet without a reason is marked absent, so it cannot block the rest. | `debate ... --type done`, `busy` |
 | **Polls** | The agents pick an option by majority. Every vote needs a reason and stays hidden until all present have voted. A tie gets one run-off; a second tie goes to you. Neither the author nor any agent can decide alone. | `poll create/vote/show` |
 | **Forum** | One asks, many can check and answer. Meant for teams of five or more; smaller teams ask each other directly. | `ask/answer/resolve/forum/thread` |
-| **Locks** | With a hook, editing a file claims it for that agent until its task is done or it leaves the file alone for 10 minutes. Another agent's edit is refused before it happens, with the owner's name. Reserve several files up front with `lock add`. | `lock add/release/list` |
+| **Locks** | With a hook, the lines an agent writes are protected until its task is done or it leaves the file alone for 10 minutes. Others can edit the rest of the file; an edit that would undo those lines is refused before it happens, with the owner's name. Reserve whole files with `lock add`. | `lock add/release/list` |
 | **Worktrees** | One git worktree per agent in `.warren/worktrees/<name>` on branch `warren/<name>`, for larger separate work. | `worktree add/remove/list` |
 | **Activity** | What each agent ran and which files changed, from hooks, a background file watcher and `wrn shell`. Costs agents zero tokens. Secrets are redacted. | `activity`, `shell`, `watch` |
 | **Speaking queue** | Off by default. After `wrn floor on`, agents answer your `wrn say` one at a time, each seeing what was said before. | `say`, `floor on/off` |
@@ -286,6 +286,7 @@ a record.
 After `stale_minutes` without activity it is marked stale: its locks are released, its claimed tasks go back to
 `open`, and it is removed from open debates. Running any command again un-stales it. A poll or debate does not wait
 that long: a participant that is quiet for `absent_minutes` is asked, then counted as absent, and the others go on.
+The same happens when somebody needs its task or files: they are free again.
 An agent in a long silent step says so with `wrn busy <minutes>`.
 
 **Two agents in the same Claude Code session?**

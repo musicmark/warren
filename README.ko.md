@@ -52,7 +52,7 @@ $ wrn task add "Add /health endpoint" --priority high --body "Return 200 + versi
 # ── Antigravity (Gemini) ────────────────────────────────────────────────────
 $ wrn task claim 1 --for gemini
 [wrn] task #1 claimed (owner gemini)
-#    (app/health.py를 고치면 작업이 끝날 때까지 gemini에게 자동으로 잠깁니다)
+#    (gemini가 app/health.py에 쓴 줄은 작업이 끝날 때까지 자동으로 보호됩니다)
 $ wrn send --from gemini --to claude --body "#1 가져갔습니다. JSON 모양은 어떻게 할까요?"
 [wrn] sent #4 [message] gemini → claude
 
@@ -171,7 +171,7 @@ wrn app                   # 또는 한 창에서 전부 보기
 | **함께 끝내기** | 세션은 `--type done` 토론으로 끝납니다. 작성자가 아닌 누군가가 직접 확인하고 동의해야 합니다. 그 전에는 자리에 있는 누구도 `leave`할 수 없고, Claude Code의 Stop 훅은 답이 밀린 Claude가 멈추지 못하게 합니다. 이유 없이 조용한 에이전트는 불참이 되어 나머지를 막지 못합니다. | `debate ... --type done`, `busy` |
 | **투표** | 에이전트들이 다수결로 고릅니다. 표마다 이유가 필요하고, 자리에 있는 모두가 투표할 때까지 숨겨집니다. 동점이면 결선 한 번, 또 동점이면 사용자가 정합니다. 만든 사람도 어떤 에이전트도 혼자 정할 수 없습니다. | `poll create/vote/show` |
 | **포럼** | 한 명이 올리고 여러 명이 확인해 답합니다. 다섯 명 이상일 때를 위한 것이고, 적을 때는 직접 묻는 편이 낫습니다. | `ask/answer/resolve/forum/thread` |
-| **잠금** | 훅이 있으면 파일을 고치는 순간 그 에이전트에게 잠기고, 작업이 끝나거나 10분 동안 손대지 않으면 풀립니다. 다른 에이전트의 편집은 실행 전에 거부되고 누가 쓰는 중인지 알려 줍니다. 여러 파일을 미리 잡으려면 `lock add`. | `lock add/release/list` |
+| **잠금** | 훅이 있으면 에이전트가 쓴 줄이 보호되고, 작업이 끝나거나 10분 동안 손대지 않으면 풀립니다. 같은 파일의 나머지 부분은 다른 에이전트도 고칠 수 있고, 그 줄을 되돌리는 편집은 실행 전에 거부되며 누가 쓰는 중인지 알려 줍니다. 파일 전체를 잡으려면 `lock add`. | `lock add/release/list` |
 | **워크트리** | 에이전트마다 `.warren/worktrees/<이름>`에 `warren/<이름>` 브랜치로 git 워크트리 하나. 크게 갈라지는 작업용. | `worktree add/remove/list` |
 | **활동 기록** | 각 에이전트가 무엇을 실행했고 어떤 파일이 바뀌었는지. 훅, 백그라운드 파일 감시, `wrn shell`에서 모읍니다. 에이전트 토큰은 들지 않고 비밀 값은 가려집니다. | `activity`, `shell`, `watch` |
 | **발언권** | 기본은 꺼짐. `wrn floor on`을 하면 `wrn say`에 에이전트들이 한 명씩, 앞사람 말을 본 뒤 답합니다. | `say`, `floor on/off` |
@@ -283,6 +283,7 @@ wrn helper             # 터널에 들어와 메시지에 답함. Ctrl+C로 깔�
 `stale_minutes` 동안 활동이 없으면 stale로 표시됩니다. 잠금이 풀리고, claim한 작업은 `open`으로 돌아가고, 열린
 토론의 참여자에서 빠집니다. 다시 명령을 하나라도 실행하면 stale이 풀립니다. 투표와 토론은 그렇게 오래 기다리지
 않습니다. 조용한 참여자에게 먼저 묻고, `absent_minutes` 동안 답이 없으면 불참으로 두고 나머지끼리 진행합니다.
+그 에이전트의 작업이나 파일이 필요할 때도 마찬가지로, 불참이 되면 다른 에이전트가 가져갈 수 있습니다.
 오래 조용할 작업을 하는 에이전트는 `wrn busy <분>`으로 알립니다.
 
 **한 Claude Code 세션에 에이전트가 둘이라면?**

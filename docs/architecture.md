@@ -85,7 +85,8 @@ the live tunnel. That is why `wrn` "just works" from an agent's worktree.
 ├── forum/<id>.json          questions and answers
 ├── polls/<id>.json          votes
 ├── debates/<id>.json        proposals (revisions), participants, stances, discussion
-├── locks.json               path → {owner, at, note, auto}
+├── locks.json               path → {owner, at, note}; automatic: {auto, by: {agent: {used, parts, whole}}}
+├── waiting.json             who was refused which file or task, and by whom
 ├── edits.json               who edited which file last, to report overlaps
 ├── floor.json               speaking queue after a user message (only with `wrn floor on`)
 ├── worktrees/<name>/        optional git worktree per agent (branch warren/<name>)
@@ -94,7 +95,7 @@ the live tunnel. That is why `wrn` "just works" from an agent's worktree.
 ```
 
 `.warren/.gitignore` keeps the ephemeral parts local: `agents/`, `mail/`, `transcript.md`, `floor.json`,
-`locks.json`, `.lock`, `.msgseq`, `*.tmp`, `worktrees/`, `graph.db*`, `graph.lock`, `activity/`. Tasks, reviews,
+`locks.json`, `edits.json`, `waiting.json`, `.lock`, `.msgseq`, `*.tmp`, `worktrees/`, `graph.db*`, `graph.lock`, `activity/`. Tasks, reviews,
 forum, polls, debates and the three Markdown logs can be committed.
 
 All JSON is UTF-8, indented, and written with `ensure_ascii=False`, so non-English text stays readable.
@@ -175,9 +176,9 @@ older than `stale_minutes` (default 120) as stale, unless they are currently wai
 released, its claimed or blocked tasks go back to `open`, it leaves the floor queue and every open debate (which
 may complete a consensus). Any later command by that agent clears the flag.
 
-**Absence** is shorter and only about answers that others wait for. A participant that owes a vote or a stance and has done
-nothing for half of `absent_minutes` (default 10) gets a ping; after `absent_minutes` more it is marked absent and the poll
-or debate goes on without it. Any activity (a command, a hooked tool call, `wrn busy`) counts as being there, and an
+**Absence** is shorter and only about agents that others wait for. One that owes a vote or a stance, or holds a task or file
+that somebody else was refused, and has done nothing for half of `absent_minutes` (default 10) gets a ping; after `absent_minutes` more it is marked absent and the poll
+or debate goes on without it. Its tasks reopen, its locks end, and new polls and debates start without it. Any activity (a command, a hooked tool call, `wrn busy`) counts as being there, and an
 absent agent can still answer while the item is open.
 
 ## Hooks
@@ -187,8 +188,12 @@ and registers a command like `wrn hook --kind codex --event pre`. A hook:
 
 - finds the tunnel from the event's `cwd`, identifies the agent (session id, else worktree folder, else the only
   live agent of that kind), and appends one record to `activity/<agent>.jsonl`;
-- on a *pre* edit/write event, refuses the call if another agent holds the target file, else claims it for this agent.
-  An automatic claim ends when the agent's task is done or after `auto_lock_minutes` (default 10) without another edit;
+- on a *pre* edit/write event, works out the text after the edit and refuses the call if lines that another agent wrote
+  would be gone or changed, else records the changed lines as this agent's. Lines are found by their text, not their number,
+  so edits above them do not matter. If the tool's input cannot be followed, the whole file counts. A claim ends when the
+  agent's task is done or after `auto_lock_minutes` (default 10) without another edit, 2 minutes if somebody waits;
+- cannot see changes made by shell commands beforehand; the file watcher reports those afterwards. Two edits in different
+  places can still disagree in meaning: that is what tests and the final debate are for;
 - for Claude Code additionally delivers unread mail (`UserPromptSubmit`, `PostToolUse`) and implements the
   Stop gate (see [protocol.md](protocol.md));
 - never breaks the agent: errors and anything slower than a 2-second budget allow the call.

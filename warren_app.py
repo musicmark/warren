@@ -72,7 +72,7 @@ def state(root: Path) -> dict:
             "name": n, "kind": a.get("kind", ""), "role": a.get("role", ""), "last_seen": a.get("last_seen"),
             "stale": bool(a.get("stale")), "waiting": W._is_waiting(root, n), "unread": len(W._unread(root, n)),
             "stage": "hook" if n in hooked else "file", "hookable": k in act.SPEC,
-            "last": last.get(n), "locks": sorted(p for p, v in locks.items() if v.get("owner") == n),
+            "last": last.get(n), "locks": sorted(p for p, v in locks.items() if n in W._holders(v)),
             "tasks": [t["id"] for t in tasks if t.get("owner") == n and t.get("status") in ("claimed", "blocked", "review")],
         })
     debates = []
