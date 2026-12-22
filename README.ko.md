@@ -1,6 +1,6 @@
 # Warren
 
-[![CI](https://github.com/musicmark0908/warren/actions/workflows/ci.yml/badge.svg)](https://github.com/musicmark0908/warren/actions/workflows/ci.yml)
+[![CI](https://github.com/musicmark/warren/actions/workflows/ci.yml/badge.svg)](https://github.com/musicmark/warren/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](pyproject.toml)
@@ -10,6 +10,8 @@
 
 [English README](README.md) · [명령 레퍼런스](docs/commands.md) · [구조](docs/architecture.md) ·
 [에이전트 연동](docs/agents.md) · [프로토콜](docs/protocol.md)
+
+> **Alpha 0.1.** 동작하고 테스트도 거쳤지만, 명령과 파일 형식은 다음 버전에서 바뀔 수 있습니다.
 
 ---
 
@@ -85,12 +87,12 @@ Warren은 런타임 의존성이 없습니다. 하나를 고르세요.
 
 ```bash
 # GitHub에서 격리 설치 (추천)
-pipx install git+https://github.com/musicmark0908/warren
+pipx install git+https://github.com/musicmark/warren
 # 또는
-uv tool install git+https://github.com/musicmark0908/warren
+uv tool install git+https://github.com/musicmark/warren
 
 # 체크아웃에서
-git clone https://github.com/musicmark0908/warren && cd warren
+git clone https://github.com/musicmark/warren && cd warren
 pip install .
 
 # 설치 없이 파일을 바로 실행
@@ -100,7 +102,7 @@ python warren.py --help
 `wrn`과 `ast`(예전 이름) 두 명령이 설치됩니다. 같은 프로그램입니다. 설치 확인:
 
 ```bash
-wrn --version             # wrn (Warren) 1.0.0
+wrn --version             # wrn (Warren) 0.1.0a1
 wrn doctor                # Python, 터널, 등록, 훅, 파일 감시, git, 그래프, stale 에이전트, 잠금 점검
 ```
 

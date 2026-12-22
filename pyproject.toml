@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "Warren contributors" }]
 keywords = ["agents", "multi-agent", "coding-agents", "claude-code", "gemini", "collaboration", "cli", "mcp"]
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: Microsoft :: Windows",
@@ -36,10 +36,10 @@ dependencies = []
 test = ["pytest>=7"]
 
 [project.urls]
-Homepage = "https://github.com/musicmark0908/warren"
-Source = "https://github.com/musicmark0908/warren"
-Issues = "https://github.com/musicmark0908/warren/issues"
-Changelog = "https://github.com/musicmark0908/warren/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/musicmark/warren"
+Source = "https://github.com/musicmark/warren"
+Issues = "https://github.com/musicmark/warren/issues"
+Changelog = "https://github.com/musicmark/warren/blob/main/CHANGELOG.md"
 
 [project.scripts]
 wrn = "warren:main"

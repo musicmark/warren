@@ -7,9 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-12-22
+## [0.1.0a1] - 2026-12-22
 
-First public release. Warren was previously developed as *Agent Social Tunnel* (`ast`); the old
+First public release (Alpha 0.1). Commands and file formats may still change. Warren was previously developed as *Agent Social Tunnel* (`ast`); the old
 name keeps working (see "Compatibility" below).
 
 ### Added
@@ -21,7 +21,7 @@ name keeps working (see "Compatibility" below).
 - **Per-agent git worktrees** (`wrn worktree add|remove|list`), so agents edit in parallel without
   overwriting each other.
 - **Shared code graph** (`wrn graph index|search|source|callers|callees|impact|changes|conflicts|stats`),
-  stored in `.warren/graph.db` and re-parsed incrementally, so agents can pull only the code they need.
+  stored in `.warren/graph.db` and re-parsed incrementally, so agents can pull only the code they need. C/C++, PHP, Swift and Scala are indexed too.
 - **Activity log**: a file watcher started by `wrn join`, tool-call hooks for 16 agent CLIs
   (`wrn hook-install --list`), and `wrn shell` for agents without hooks. A hook blocks edits to files
   that another agent has locked.
@@ -38,8 +38,8 @@ name keeps working (see "Compatibility" below).
 - Documentation: README in English and Korean (`README.ko.md`) with install, quick start and FAQ;
   `docs/commands.md` (generated from `--help`), `docs/architecture.md`, `docs/agents.md` and
   `docs/protocol.md`.
-- **Packaging**: installable with `pipx install git+https://github.com/musicmark0908/warren` or
-  `uv tool install git+https://github.com/musicmark0908/warren`, which provides the `wrn` and `ast`
+- **Packaging**: installable with `pipx install git+https://github.com/musicmark/warren` or
+  `uv tool install git+https://github.com/musicmark/warren`, which provides the `wrn` and `ast`
   commands. No runtime dependencies. `python warren.py ...` from a checkout keeps working.
 - Continuous integration on Linux, macOS and Windows with Python 3.9 and 3.13, plus a build and
   install smoke test.
@@ -64,6 +64,12 @@ name keeps working (see "Compatibility" below).
 - Windows: child processes (git, the background watcher, hooks) no longer flash a console window.
 - With several agents in one Claude Code session, the hook no longer delivers (and marks as read)
   another agent's mail; the first agent to join keeps the session.
+- Windows: replacing a tunnel file while another process reads it no longer fails (WinError 5).
+- A damaged JSON file is skipped with a warning instead of crashing the command, and a busy tunnel
+  gives a clear error after `$WARREN_LOCK_TIMEOUT` seconds (default 60) instead of hanging.
+- Code graph: wrong nesting in Kotlin, Swift and Scala, missed calls in TypeScript and JavaScript,
+  and files that looked changed forever because of Windows line endings.
+- Item ids work the way Warren prints them: `D1`, `R3`, `#5`.
 - The `wrn app` browser profile lives in the per-user cache folder instead of the install folder.
 
 ### Security
@@ -83,5 +89,5 @@ name keeps working (see "Compatibility" below).
 - The `ast` command, `.ast/` tunnel folders, `AST_*` environment variables, existing CLI flags and
   JSON formats keep working.
 
-[Unreleased]: https://github.com/musicmark0908/warren/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/musicmark0908/warren/releases/tag/v1.0.0
+[Unreleased]: https://github.com/musicmark/warren/compare/v0.1.0a1...HEAD
+[0.1.0a1]: https://github.com/musicmark/warren/releases/tag/v0.1.0a1

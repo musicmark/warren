@@ -1,6 +1,6 @@
 # Warren
 
-[![CI](https://github.com/musicmark0908/warren/actions/workflows/ci.yml/badge.svg)](https://github.com/musicmark0908/warren/actions/workflows/ci.yml)
+[![CI](https://github.com/musicmark/warren/actions/workflows/ci.yml/badge.svg)](https://github.com/musicmark/warren/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](pyproject.toml)
@@ -10,6 +10,8 @@ review each other and agree on when they are done, through one folder in your re
 
 [한국어 README](README.ko.md) · [Command reference](docs/commands.md) · [Architecture](docs/architecture.md) ·
 [Agent integrations](docs/agents.md) · [Protocol](docs/protocol.md)
+
+> **Alpha 0.1.** Warren works and is tested, but commands and file formats may still change between releases.
 
 ---
 
@@ -85,12 +87,12 @@ Warren has no runtime dependencies. Pick one:
 
 ```bash
 # isolated install from GitHub (recommended)
-pipx install git+https://github.com/musicmark0908/warren
+pipx install git+https://github.com/musicmark/warren
 # or
-uv tool install git+https://github.com/musicmark0908/warren
+uv tool install git+https://github.com/musicmark/warren
 
 # from a checkout
-git clone https://github.com/musicmark0908/warren && cd warren
+git clone https://github.com/musicmark/warren && cd warren
 pip install .
 
 # or no install at all: run the file
@@ -100,7 +102,7 @@ python warren.py --help
 This installs two commands, `wrn` and `ast` (the old name). They are the same program. Check the install:
 
 ```bash
-wrn --version             # wrn (Warren) 1.0.0
+wrn --version             # wrn (Warren) 0.1.0a1
 wrn doctor                # Python, tunnel, registration, hooks, watcher, git, graph, stale agents, locks
 ```
 
