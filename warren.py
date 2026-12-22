@@ -133,12 +133,13 @@ RULE2_HEARTBEAT_SEC = 1800.0
 DEFAULT_STALE_MIN = 120
 DEFAULT_ABSENT_MIN = 10  # config absent_minutes: silence after the check-in before a debate or poll goes on without an agent
 MAX_BUSY_MIN = 120
+DEFAULT_AUTO_LOCK_MIN = 10  # config auto_lock_minutes: an automatic lock ends this long after the last edit (0 = off)
 EXIT_USAGE = 2
 EXIT_CONFLICT = 3
 EXIT_TIMEOUT = 124
 EXIT_PEER_UNRESPONSIVE = 125
 ITEM_DIRS = ("agents", "tasks", "forum", "reviews", "polls", "debates")
-GITIGNORE = ("agents/", "mail/", "transcript.md", "floor.json", "locks.json", ".lock", ".msgseq", "*.tmp", "worktrees/",
+GITIGNORE = ("agents/", "mail/", "transcript.md", "floor.json", "locks.json", "edits.json", ".lock", ".msgseq", "*.tmp", "worktrees/",
              "graph.db", "graph.db-wal", "graph.db-shm", "graph.lock", "activity/")
 _CAPTURE_LOCK = threading.Lock()
 
@@ -393,6 +394,12 @@ add_messages({
         "join.notice": "{name} ({kind}) joined — role: {role}",
         "task.reopened": "{why}: task reopened",
         "leave.notice": "{me} left (locks released, in-progress tasks reopened)",
+        "lock.held": "[wrn] {path} is locked by {owner}{note}{task}. Do other work first, or ask: `wrn send --to {owner} --body \"...\"`",
+        "lock.editing": "[wrn] {path}: {owner} has been editing it for {ago}{task}. Do other work first, or ask: "
+                        "`wrn send --to {owner} --body \"...\"`. It is released when the task is done or after a few quiet minutes.",
+        "lock.task": "task {ids}",
+        "lock.overlap": "{path}: {a} and {b} are changing it in different copies (worktree/main). It can conflict when merged: agree on who changes what.",
+        "lock.changed": "{path}: {by} changed it while {owner} was working on it. Check that nothing was overwritten.",
         "absent.ask": "[check-in] {items} is waiting for your answer. Working on something else? Any command counts as a sign of life; "
                       "for one long step run `wrn busy <minutes>`. After {minutes} silent minutes it goes on without you.",
         "absent.marked": "{name} did not answer and shows no activity → absent from {items}. It counts again as soon as it is active.",
@@ -503,6 +510,12 @@ add_messages({
         "join.notice": "{name}({kind}) 합류 — 역할: {role}",
         "task.reopened": "{why}: 작업을 다시 open으로 돌림",
         "leave.notice": "{me} 퇴장 (잠금 해제, 진행 중 작업은 open으로)",
+        "lock.held": "[wrn] {path}: {owner}가 잠근 파일입니다{note}{task}. 다른 일을 먼저 하거나 물어보세요: `wrn send --to {owner} --body \"...\"`",
+        "lock.editing": "[wrn] {path}: {owner}가 {ago} 전부터 수정 중입니다{task}. 다른 일을 먼저 하거나 물어보세요: "
+                        "`wrn send --to {owner} --body \"...\"`. 작업이 끝나거나 몇 분 동안 수정이 없으면 자동으로 풀립니다.",
+        "lock.task": "작업 {ids}",
+        "lock.overlap": "{path}: {a}와 {b}가 서로 다른 복사본(워크트리/메인)에서 함께 고치고 있습니다. 합칠 때 충돌할 수 있으니 누가 무엇을 바꿀지 맞추세요.",
+        "lock.changed": "{path}: {owner}가 작업하는 동안 {by}가 바꿨습니다. 덮어쓴 내용이 없는지 확인하세요.",
         "absent.ask": "[확인 요청] {items}에서 답을 기다리고 있습니다. 다른 일을 하는 중이면 아무 명령이나 실행하면 되고, "
                       "오래 걸리는 일이면 `wrn busy <분>`을 실행하세요. {minutes}분 동안 활동이 없으면 불참으로 하고 진행합니다.",
         "absent.marked": "{name}: 응답도 활동도 없어 {items}에서 불참 처리. 다시 활동하면 바로 참여자로 돌아옵니다.",
@@ -899,8 +912,7 @@ def cmd_join(root: Path, name: str, kind: str, role: str) -> int:
 
 def _release_agent(root: Path, name: str, why: str) -> None:
     """Free everything an agent holds (caller holds the lock)."""
-    locks = _read_json(root / "locks.json", {})
-    _write_json(root / "locks.json", {k: v for k, v in locks.items() if v["owner"] != name})
+    _write_json(root / "locks.json", {k: v for k, v in _locks(root).items() if v["owner"] != name})
     for t in _items(root, "tasks"):
         if t["owner"] == name and t["status"] in ("claimed", "blocked"):
             t.update(owner=None, status="open", updated_at=now_iso())
@@ -1423,6 +1435,7 @@ def _announce_opened(root: Path, opened: list[dict]) -> None:
 def _set_task_status(root: Path, tid: int, status: str, by: str, note: str, *, owner_override: str | None = None) -> tuple[dict, list[dict]]:
     """Change a task's status (caller holds the lock). Returns the task and tasks it unlocked."""
     p, t = _item(root, "tasks", tid, "task")
+    was = t["owner"]
     t["status"] = status
     if status == "open":
         t["owner"] = None
@@ -1431,6 +1444,8 @@ def _set_task_status(root: Path, tid: int, status: str, by: str, note: str, *, o
     t["updated_at"] = now_iso()
     t["notes"].append({"at": now_iso(), "by": by, "text": note})
     _write_json(p, t)
+    if status in ("done", "review", "open"):
+        _release_auto(root, was)
     return t, (_unlock_dependents(root) if status == "done" else [])
 
 
@@ -1984,11 +1999,87 @@ def _graph():
     return _sibling("warren_graph")
 
 
+def _auto_lock_minutes(root: Path) -> float:
+    try:
+        return float(_config(root).get("auto_lock_minutes", DEFAULT_AUTO_LOCK_MIN))
+    except (TypeError, ValueError):
+        return DEFAULT_AUTO_LOCK_MIN
+
+
+def _locks(root: Path) -> dict[str, dict]:
+    """Locks in force: {path: {owner, at, note[, auto, used]}}. Automatic ones expire by themselves."""
+    raw = _read_json(root / "locks.json", {}) or {}
+    since = datetime.now(UTC) - timedelta(minutes=_auto_lock_minutes(root))
+    return {k: v for k, v in raw.items() if isinstance(v, dict) and (not v.get("auto") or _parse_iso(v.get("used") or v.get("at", "")) > since)}
+
+
+def _release_auto(root: Path, name: str | None) -> None:
+    """The agent finished its task: give back what it was editing, unless it has another one (caller holds the lock)."""
+    if not name or any(t["owner"] == name and t["status"] == "claimed" for t in _items(root, "tasks")):
+        return
+    locks = _locks(root)
+    keep = {k: v for k, v in locks.items() if not (v.get("auto") and v["owner"] == name)}
+    if len(keep) != len(locks):
+        _write_json(root / "locks.json", keep)
+
+
+def edit_guard(root: Path, me: str, files: list[str], in_worktree: bool) -> str | None:
+    """Called by the hook right before `me` edits `files` (project-relative). Returns why not, or None after claiming them.
+
+    Check and claim happen under one lock, so two agents can never both get the same file. It refuses instead of
+    waiting: agents that wait for each other's files would deadlock. A worktree has its own copy of every file, so
+    there only locks taken by hand count, and overlapping edits are reported because they will meet in a merge."""
+    minutes = _auto_lock_minutes(root)
+    files = [f for f in files if not Path(f).is_absolute() and not f.startswith((TUNNEL + "/", "../"))]
+    if not files:
+        return None
+    with _locked(root):
+        locks = _locks(root)
+        for f in files:
+            v = locks.get(f)
+            if v and v["owner"] != me and not (in_worktree and v.get("auto")):
+                tasks = ", ".join(f"#{t['id']}" for t in _items(root, "tasks") if t["owner"] == v["owner"] and t["status"] == "claimed")
+                return _t("lock.editing" if v.get("auto") else "lock.held", path=f, owner=v["owner"], ago=_ago_short(v.get("at")),
+                          task=f" ({_t('lock.task', ids=tasks)})" if tasks else "", note=f" ({v['note']})" if v.get("note") else "")
+        if minutes > 0 and not in_worktree:
+            for f in files:
+                if f not in locks:
+                    locks[f] = {"owner": me, "at": now_iso(), "note": "", "auto": True}
+                if locks[f].get("auto"):
+                    locks[f]["used"] = now_iso()
+            _write_json(root / "locks.json", locks)
+        if (root / "worktrees").is_dir():
+            _note_overlap(root, me, files, in_worktree)
+    return None
+
+
+def _note_overlap(root: Path, me: str, files: list[str], in_worktree: bool) -> None:
+    """Tell two agents once when they change the same file in different copies (caller holds the lock)."""
+    ep = root / "edits.json"
+    edits = _read_json(ep, {}) or {}
+    agents = _agents(root)
+    since = datetime.now(UTC) - timedelta(hours=4)
+    here = "wt" if in_worktree else "main"
+    for f in files:
+        by = edits.setdefault(f, {})
+        for n in list(by):
+            if n not in agents or _parse_iso(by[n]["at"]) < since:
+                del by[n]
+        told = by.get(me, {}).get("told", [])
+        for n, e in by.items():
+            if n != me and n not in told and (in_worktree or e["in"] == "wt"):
+                told = [*told, n]
+                e["told"] = [*e.get("told", []), me]
+                _notify(root, "warren", [me, n], _t("lock.overlap", path=f, a=me, b=n))
+        by[me] = {"at": now_iso(), "in": here, "told": told}
+    _write_json(ep, {f: by for f, by in edits.items() if by})
+
+
 def cmd_lock(root: Path, action: str, me: str | None, paths: list[str], note: str, force: bool) -> int:
     lf = root / "locks.json"
     if action == "list":
-        for k, v in sorted(_read_json(lf, {}).items()):
-            print(f"{k}  ← {v['owner']} since {v['at']}  {v.get('note', '')}")
+        for k, v in sorted(_locks(root).items()):
+            print(f"{k}  ← {v['owner']} since {v['at']}  {'(auto) ' if v.get('auto') else ''}{v.get('note', '')}")
         return 0
     me = _require(root, me)
     _touch(root, me)
@@ -1997,7 +2088,7 @@ def cmd_lock(root: Path, action: str, me: str | None, paths: list[str], note: st
         raise AstError("give at least one path")
     keys = [_norm(root, x) for x in paths]
     with _locked(root):
-        locks = _read_json(lf, {})
+        locks = _locks(root)
         if action == "add":
             taken = [f"{k} ({locks[k]['owner']})" for k in keys if k in locks and locks[k]["owner"] != me]
             if taken:  # all-or-nothing
@@ -2161,7 +2252,7 @@ def cmd_status(root: Path, *, reap: bool = False) -> int:
     floor = _read_json(root / "floor.json", {"queue": []}).get("queue", [])
     if floor:
         print("floor: " + ", ".join(floor))
-    locks = _read_json(root / "locks.json", {}) or {}
+    locks = _locks(root)
     print(f"questions: {len(qs)} · polls: {len(polls)} · reviews: {len(reviews)} · "
           f"locks: {len(locks)} · user mailbox unread: {len(_unread(root, USER))}")
     try:
@@ -2823,7 +2914,9 @@ CMD_HELP: dict[str, tuple[str, str]] = {
                'wrn debate open "Use pg" --from claude1 --body "because..."\n'
                "wrn debate agree 1 --from gemini1\n"
                'wrn debate object 1 --from gemini1 --body "why not"\nwrn debate show 1'),
-    "lock": ("Claim files before editing them; the hook blocks other agents' edits of locked files.",
+    "lock": ("Reserve files. You rarely need it: with the hook installed, editing a file claims it automatically until your task is "
+             "done or you leave it alone for a while (config auto_lock_minutes, default 10; 0 turns it off). Use `lock add` to "
+             "reserve several files up front, or when your agent has no hook.",
              "wrn lock add src/app.py --for claude1\nwrn lock release src/app.py --for claude1\nwrn lock list"),
     "worktree": ("Give an agent its own git worktree in .warren/worktrees/<name>.",
                  "wrn worktree add --for claude1\nwrn worktree list"),
@@ -2985,7 +3078,7 @@ def cmd_doctor(root: Path | None, me: str | None) -> int:
     if not silent and not stale:
         line("ok", f"{len(agents)} agent(s), none stale")
     try:
-        locks = _read_json(root / "locks.json", {}) or {}
+        locks = _locks(root)
         orphan = sorted(p for p, v in locks.items() if v.get("owner") not in agents or (agents.get(v.get("owner")) or {}).get("stale"))
         if orphan:
             line("FAIL", f"locks held by missing or stale agents: {', '.join(orphan)}",
@@ -3234,7 +3327,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_sub(dsub, "list").add_argument("--open", action="store_true")
     add_sub(dsub, "show").add_argument("id", type=_item_id)
 
-    p = add_sub(sub, "lock", help="claim files before editing")
+    p = add_sub(sub, "lock", help="reserve files (editing claims them automatically when the hook is installed)")
     p.add_argument("action", choices=("add", "release", "list"))
     p.add_argument("paths", nargs="*")
     me_arg(p)

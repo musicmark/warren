@@ -1116,7 +1116,7 @@ def conflicts(conn: sqlite3.Connection, root: Path, core, views: dict[str, Path]
     agents = [v for v in views if v != "base"]
     changes = {v: view_changes(conn, v) for v in agents}
     touched = {v: set(changed_paths(conn, {v: views[v]})) for v in agents}
-    locks = core._read_json(root / "locks.json", {}) or {}
+    locks = core._locks(root)
     lock_only: dict[str, set[str]] = defaultdict(set)  # locks held by agents that work in the main checkout
     for path, info in locks.items():
         owner = (info or {}).get("owner")
@@ -1181,7 +1181,7 @@ def lock_warnings(root: Path, core, me: str, keys: list[str]) -> list[str]:
         views = all_views(root, core)
         refresh(root, core, conn, views)
         view = view_for(me, views)
-        locks = core._read_json(root / "locks.json", {}) or {}
+        locks = core._locks(root)
         other_lock = {p: v["owner"] for p, v in locks.items() if (v or {}).get("owner") not in (None, me)}
         other_delta = {p: [a for a in who if a != me] for p, who in changed_paths(conn, views).items()}
         files = _view_map(conn, view)
@@ -1465,7 +1465,7 @@ def cmd_graph(root: Path, a, core) -> int:
 
         if act == "impact":
             rows = impact(conn, view, targets, a.depth)
-            locks = core._read_json(root / "locks.json", {}) or {}
+            locks = core._locks(root)
             delta = changed_paths(conn, views)
             print(_t("graph.impact.head", targets=", ".join(s["path"] + ":" + s["qual"] for s in targets[:5]), view=view, depth=a.depth))
             by_file: dict[str, list[dict]] = defaultdict(list)

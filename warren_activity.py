@@ -122,8 +122,6 @@ MESSAGES: dict[str, dict[str, str]] = {
         "act.blocked": "  ⛔ blocked",
         "act.more": " +{n} more",
         "act.files": "{n} file(s): ",
-        "act.locked": "[wrn] {path} is locked by {owner} (wrn lock). Don't edit it: ask with "
-                      "`wrn send --to {owner} --body \"...\"` or wait until the lock is released.",
         "act.no_converter": "no hook converter for '{kind}'",
         "act.unsupported": "{why}. This agent is recorded at stage 0 (file watch + `wrn shell`). Supported: {kinds}",
         "act.hint_hook": "[wrn] to turn on monitoring stage 1 (hooks): `wrn hook-install --kind {kind}` "
@@ -155,8 +153,6 @@ MESSAGES: dict[str, dict[str, str]] = {
         "act.blocked": "  ⛔ 차단",
         "act.more": " 외 {n}개",
         "act.files": "{n}개 파일: ",
-        "act.locked": "[wrn] {path} 파일은 {owner}가 잠갔습니다(wrn lock). 고치지 말고 "
-                      "`wrn send --to {owner} --body \"...\"`로 요청하거나 잠금이 풀릴 때까지 기다리세요.",
         "act.no_converter": "'{kind}'용 훅 변환기가 없습니다",
         "act.unsupported": "{why}. 이 에이전트는 0단계(파일 감시 + `wrn shell`)로 기록됩니다. 지원: {kinds}",
         "act.hint_hook": "[wrn] 감시 1단계(훅)를 켜려면: `wrn hook-install --kind {kind}` "
@@ -487,6 +483,14 @@ def _rel(root: Path, cwd: str, f: str) -> str:
         return f
 
 
+def _in_worktree(root: Path, cwd: str, raw: list[str]) -> bool:
+    try:
+        Path(cwd, *raw[:1]).resolve().relative_to((root / "worktrees").resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def _command(inp) -> str | None:
     if isinstance(inp, str):
         return inp
@@ -621,11 +625,8 @@ def _handle(stdin_text: str, kind: str, event_arg: str | None) -> tuple[str | No
         rec["exit"] = _exit_code(e["output"])
     reply = _allow_reply(kind, e["phase"])
     if e["phase"] == "pre" and agent and e["tool"] in ("edit", "write") and files:
-        locks = W._read_json(root / "locks.json", {}) or {}
-        taken = [(f, locks[f]["owner"]) for f in files if f in locks and locks[f].get("owner") not in (agent, None)]
-        if taken:
-            f, owner = taken[0]
-            reason = _t("act.locked", path=f, owner=owner)
+        W.set_lang(root)
+        if reason := W.edit_guard(root, agent, files, _in_worktree(root, e["cwd"], _raw_files(e["input"]))):
             rec["blocked"] = True
             reply = _deny_reply(kind, reason)
     append(root, rec)
@@ -1129,6 +1130,7 @@ class _Recent:
         self.root, self.pos = root, {}
         self.files: dict[str, tuple[str, float]] = {}
         self.shell: dict[str, float] = {}
+        self.told: dict[tuple[str, str], float] = {}  # (file, agent) → when its edit of a locked file was reported
         for p in (root / ACTIVITY).glob("*.jsonl"):
             try:
                 self.pos[p] = p.stat().st_size
@@ -1240,7 +1242,7 @@ def _watch_tick(root: Path, project: Path, snaps: dict, recent, idle_since: floa
     if wt.is_dir():
         bases += [(p, p.name) for p in sorted(wt.iterdir()) if p.is_dir()]
     recent.refresh()
-    locks = W._read_json(root / "locks.json", {}) or {}
+    locks = W._locks(root)
     for base, owner in bases:
         try:
             cur, codes = _snapshot(base)
@@ -1256,6 +1258,10 @@ def _watch_tick(root: Path, project: Path, snaps: dict, recent, idle_since: floa
         by_agent: dict[str, list[str]] = {}
         for rel in changed:
             who = owner or recent.who(rel, locks)
+            held = None if owner else (locks.get(rel) or {}).get("owner")
+            if held and who in agents and who != held and time.time() - recent.told.get((rel, who), 0) > 600:
+                recent.told[(rel, who)] = time.time()  # an agent without a hook (or a script) got past the lock
+                W._notify(root, "warren", [held, who], W._t("lock.changed", path=rel, owner=held, by=who))
             by_agent.setdefault(who, []).append(rel)
         for who, files in by_agent.items():
             stats = _numstat(base, files, codes)

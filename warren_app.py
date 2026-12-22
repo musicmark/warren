@@ -62,7 +62,7 @@ def state(root: Path) -> dict:
         last[r.get("agent", "")] = r
         if r.get("source") == "hook":
             hooked.add(r.get("agent", ""))
-    locks = W._read_json(root / "locks.json", {}) or {}
+    locks = W._locks(root)
     tasks = W._items(root, "tasks")
     agents = []
     for n, a in agents_raw.items():
