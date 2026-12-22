@@ -52,6 +52,9 @@ def test_log_shows_tail_of_transcript(proj: Path) -> None:
 
 def test_floor_show_and_reset(proj: Path) -> None:
     assert "(empty)" in wrn(proj, "floor", "show").stdout
+    r = wrn(proj, "floor", "request", "--for", "claude")  # off by default: agents just answer
+    assert r.returncode == 2 and "wrn floor on" in r.stderr
+    assert wrn(proj, "floor", "on").returncode == 0
     assert wrn(proj, "floor", "request", "--for", "claude", "--timeout", "1").returncode == 0
     assert "floor queue: claude" in wrn(proj, "floor", "show").stdout
     assert wrn(proj, "floor", "done", "--for", "gemini").returncode == 0  # not queued: harmless
@@ -145,7 +148,7 @@ def test_reap_honours_minutes_and_config(proj: Path) -> None:
 
 def test_rule_prints_protocol_for_agent(proj: Path) -> None:
     out = wrn(proj, "rule", "--for", "gemini").stdout
-    assert "wrn join gemini" in out and "--from gemini" in out
+    assert "--from gemini" in out and "<me>" not in out
 
 
 def test_leave_unknown_and_rejoin(proj: Path) -> None:

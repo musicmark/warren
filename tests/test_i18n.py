@@ -43,7 +43,7 @@ def test_korean_via_setup_flag_env_and_existing_protocol(tmp_path: Path, monkeyp
     ko.mkdir()
     assert wrn(ko, "setup", "--lang", "ko").returncode == 0
     assert json.loads((ko / ".warren" / "config.json").read_text(encoding="utf-8"))["lang"] == "ko"
-    assert "# Warren 규칙" in (ko / ".warren" / "PROTOCOL.md").read_text(encoding="utf-8")
+    assert (ko / ".warren" / "PROTOCOL.md").read_text(encoding="utf-8").startswith("# Warren rules")  # agents read English
     wrn(ko, "join", "claude")
     wrn(ko, "join", "gemini")
     assert any("gemini(" in m["body"] and "합류" in m["body"] for m in box(ko, "claude"))
@@ -51,9 +51,7 @@ def test_korean_via_setup_flag_env_and_existing_protocol(tmp_path: Path, monkeyp
     # $WARREN_LANG wins over config for one process; the stored PROTOCOL.md is what `rule` prints
     r = wrn(ko, "send", "--from", "claude", "--to", "all", "--kind", "done", "--body", "x", env={"WARREN_LANG": "en"})
     assert "End the session through a debate" in r.stderr
-    # switching an untouched stock PROTOCOL.md to the other language; edited ones are kept
-    assert wrn(ko, "setup", "--lang", "en").returncode == 0
-    assert (ko / ".warren" / "PROTOCOL.md").read_text(encoding="utf-8").startswith("# Warren rules")
+    # an edited PROTOCOL.md is kept
     (ko / ".warren" / "PROTOCOL.md").write_text("# Warren rules\n\nproject edit\n", encoding="utf-8")
     assert "PROTOCOL.md" in wrn(ko, "setup", "--lang", "ko").stdout  # told that it was kept
     assert "project edit" in (ko / ".warren" / "PROTOCOL.md").read_text(encoding="utf-8")
@@ -61,7 +59,8 @@ def test_korean_via_setup_flag_env_and_existing_protocol(tmp_path: Path, monkeyp
     # a tunnel made before i18n: Korean PROTOCOL.md, no "lang" in config → stays Korean
     old = tmp_path / "old"
     old.mkdir()
-    assert wrn(old, "setup", env={"WARREN_LANG": "ko"}).returncode == 0
+    assert wrn(old, "setup").returncode == 0
+    (old / ".warren" / "PROTOCOL.md").write_text("# 규칙\n", encoding="utf-8")
     assert not (old / ".warren" / "config.json").exists()  # nothing stored: only PROTOCOL.md says Korean
     wrn(old, "join", "x")
     r = wrn(old, "send", "--from", "x", "--to", "all", "--kind", "done", "--body", "x")

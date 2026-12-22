@@ -61,6 +61,7 @@ def test_rule2_pings_watched_agent_then_aborts(proj: Path) -> None:
 def test_say_and_floor_queue_one_speaker_at_a_time(proj: Path) -> None:
     for a in ("claude", "gemini", "codex"):
         wrn(proj, "wait", "--for", a, "--timeout", "0.2")
+    wrn(proj, "floor", "on")
     assert wrn(proj, "say", "다들 의견 줘").returncode == 0
     for a in ("claude", "gemini", "codex"):
         assert "[user] user" in wrn(proj, "wait", "--for", a, "--timeout", "2").stdout
@@ -384,6 +385,7 @@ def test_wait_flock_multi_waiter_and_sigkill(proj: Path) -> None:
 
 
 def test_floor_timeout_removes_waiter_from_queue(proj: Path) -> None:
+    wrn(proj, "floor", "on")
     assert wrn(proj, "floor", "request", "--for", "claude", "--timeout", "2").returncode == 0
     r = wrn(proj, "floor", "request", "--for", "gemini", "--timeout", "0.4")
     assert r.returncode == 124
@@ -395,9 +397,9 @@ def test_task_update_guards_and_after_parsing(proj: Path) -> None:
     assert wrn(proj, "task", "add", "T1", "--from", "claude").returncode == 0
     assert wrn(proj, "task", "add", "T2", "--from", "claude", "--after", "#1").returncode == 0
     assert wrn(proj, "task", "add", "bad", "--from", "claude", "--after", "abc").returncode == 2
-    assert wrn(proj, "task", "update", "2", "--from", "gemini", "--status", "done").returncode == 3  # waiting
+    assert wrn(proj, "task", "update", "2", "--from", "gemini", "--status", "done", "--note", "x").returncode == 3  # waiting
     assert wrn(proj, "task", "claim", "1", "--for", "claude").returncode == 0
-    assert wrn(proj, "task", "update", "1", "--from", "gemini", "--status", "done").returncode == 3  # owned by claude
+    assert wrn(proj, "task", "update", "1", "--from", "gemini", "--status", "done", "--note", "x").returncode == 3  # owned by claude
     assert wrn(proj, "task", "update", "1", "--from", "gemini", "--note", "fyi").returncode == 0  # note-only ok
 
 
@@ -638,7 +640,7 @@ def test_graph_review_request_lists_impact(graph_repo: Path) -> None:
 def test_new_name_defaults(tmp_path: Path) -> None:
     assert wrn(tmp_path, "setup").returncode == 0
     assert (tmp_path / ".warren" / ".lock").exists() and not (tmp_path / ".ast").exists()
-    assert "Warren 규칙" in (tmp_path / ".warren" / "PROTOCOL.md").read_text(encoding="utf-8")
+    assert "Warren rules" in (tmp_path / ".warren" / "PROTOCOL.md").read_text(encoding="utf-8")
     assert wrn(tmp_path, "join", "claude").returncode == 0
     assert "[wrn]" in wrn(tmp_path, "send", "--from", "claude", "--to", "user", "--body", "x").stdout
     assert wrn(tmp_path, "check", env={"WARREN_AGENT": "claude"}).returncode == 0

@@ -33,6 +33,7 @@ agent names). Exit codes used across commands:
 - [`wrn agents`](#wrn-agents)
 - [`wrn status`](#wrn-status)
 - [`wrn log`](#wrn-log)
+- [`wrn busy`](#wrn-busy)
 - [`wrn reap`](#wrn-reap)
 - [`wrn decisions`](#wrn-decisions)
 - [`wrn send`](#wrn-send)
@@ -63,6 +64,7 @@ agent names). Exit codes used across commands:
 - [`wrn app`](#wrn-app)
 - [`wrn doctor`](#wrn-doctor)
 - [`wrn version`](#wrn-version)
+- [`wrn help`](#wrn-help)
 - [`wrn completion`](#wrn-completion)
 - [`wrn mcp`](#wrn-mcp)
 - [`wrn helper`](#wrn-helper)
@@ -83,49 +85,57 @@ options:
                  upward
   -V, --version  show program's version number and exit
 
-Core commands:
+Everyday:
   setup         create .warren/ in DIR (default cwd)
   join          register an agent
   rule          print the rules for an agent
   status        dashboard: agents, debates, tasks, reviews, questions, polls, floor, locks
+  task          shared task board
   send          message one, several (a,b), @role, all, or user
   check         instantly print & ack unread mail without blocking (exit 0 even if empty)
   wait          block until unread mail arrives, print it, mark read
-  task          shared task board
+  poll          choose between options by majority vote, with reasons
+  debate        decisions that need EVERY participant to agree (e.g. ending the session)
+  busy          say that a long step is running, so debates and polls wait for you
+  leave         unregister; releases locks, reopens claimed tasks (blocked while in an open debate)
+
+For you, the user:
+  say           (user) message ALL agents at once and reset the floor
+  log           show the conversation transcript
+  app           open the Warren desktop app (agents, conversation, tasks, debates, activity) in its own window
+  serve         local web dashboard (127.0.0.1, secret URL)
+  decisions     show DECISIONS.md
+  floor         speaking queue after a user message
+  hook-install  add the wrn hook to an agent (default Claude Code); --list shows all 16
+  doctor        check Python, tunnel, registration, hooks, watcher, git, graph, stale agents, locks
+
+When needed:
+  lock          reserve files (editing claims them automatically when the hook is installed)
+  worktree      per-agent git worktree in .warren/worktrees/<name> on branch warren/<name>
   review        ask other agents to review a change
   ask           post a question to the forum
   answer        answer a forum question
   resolve       mark a question resolved
   forum         list questions
   thread        show a question with answers
-  poll          quick votes; creator or user decides
-  debate        decisions that need EVERY participant to agree (e.g. ending the session)
-  lock          claim files before editing
-  worktree      per-agent git worktree in .warren/worktrees/<name> on branch warren/<name>
   progress      append a permanent progress report (never answered)
   progress-log  read progress reports
-  log           show the conversation transcript
-  decisions     show DECISIONS.md
-  say           (user) message ALL agents at once and reset the floor
-  floor         speaking queue after a user message
-  agents        list registered agents
-  leave         unregister; releases locks, reopens claimed tasks (blocked while in an open debate)
-  reap          mark silent agents stale and free what they hold
-  doctor        check Python, tunnel, registration, hooks, watcher, git, graph, stale agents, locks
-  version       print the Warren version
-
-Optional commands:
-  graph         shared code graph: symbols, callers, impact, cross-agent conflicts (.warren/graph.db)
   activity      what each agent ran and changed (hooks, file watcher, wrn shell)
-  watch         background file watcher that records which files change (started by `join`)
   shell         run a command read from stdin (no quoting problems) and record it
-  hook          (agent hook) record tool calls, block edits of files others locked; Claude: also mail / Stop gate
-  hook-install  add the wrn hook to an agent (default Claude Code); --list shows all 16
-  serve         local web dashboard (127.0.0.1, secret URL)
-  app           open the Warren desktop app (agents, conversation, tasks, debates, activity) in its own window
-  mcp           MCP stdio server exposing the `wrn` tool
+  agents        list registered agents
+  reap          mark silent agents stale and free what they hold
+  watch         background file watcher that records which files change (started by `join`)
+  help          explain a topic or command: poll, debate, review, forum, floor, lock, worktree, wait, graph, activity, progress
+
+Extensions:
+  graph         shared code graph: symbols, callers, impact, cross-agent conflicts (.warren/graph.db)
   helper        run a read-only LLM helper agent (OpenAI-compatible API, default NVIDIA NIM); the files and messages it reads are sent to that API
+
+Plumbing:
+  hook          (agent hook) record tool calls, block edits of files others locked; Claude: also mail / Stop gate
+  mcp           MCP stdio server exposing the `wrn` tool
   completion    print a shell completion script (bash, zsh, powershell)
+  version       print the Warren version
 
 Run `wrn <command> --help` for details and examples. Start with: wrn setup, wrn join <name>, wrn rule.
 ```
@@ -266,6 +276,28 @@ examples:
   wrn log -f
 ```
 
+## `wrn busy`
+
+```text
+usage: wrn busy [-h] [--dir DIR] [--from ME] [minutes]
+
+Tell Warren that you are in one long step (default 30 minutes, at most 120), so debates and polls keep waiting for you instead of marking you absent.
+
+positional arguments:
+  minutes
+
+options:
+  -h, --help            show this help message and exit
+  --dir DIR             tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy
+                        .ast/) upward
+  --from, --for, --me ME
+                        your agent name (default $WARREN_AGENT or the agent that joined from this
+                        Claude Code / Antigravity session)
+
+examples:
+  wrn busy 45 --for claude1
+```
+
 ## `wrn reap`
 
 ```text
@@ -398,12 +430,12 @@ examples:
 ## `wrn floor`
 
 ```text
-usage: wrn floor [-h] [--dir DIR] [--from ME] [--timeout TIMEOUT] {request,done,show,reset}
+usage: wrn floor [-h] [--dir DIR] [--from ME] [--timeout TIMEOUT] {on,off,request,done,show,reset}
 
-Speaking queue after a user message: request a turn, speak, then mark done.
+Speaking queue (off by default). Turn it on when several agents should answer the user one after another, each seeing what was said before.
 
 positional arguments:
-  {request,done,show,reset}
+  {on,off,request,done,show,reset}
 
 options:
   -h, --help            show this help message and exit
@@ -415,6 +447,7 @@ options:
   --timeout TIMEOUT
 
 examples:
+  wrn floor on
   wrn floor request --for claude1
   wrn floor done --for claude1
   wrn floor show
@@ -769,7 +802,7 @@ examples:
 ```text
 usage: wrn poll [-h] [--dir DIR] {create,vote,decide,list,show} ...
 
-Quick votes; the creator or the user decides.
+Choose between options. Everyone votes with a reason, and the majority decides once all present agents have voted. A tie goes to one run-off; after a second tie the user decides.
 
 positional arguments:
   {create,vote,decide,list,show}
@@ -781,8 +814,8 @@ options:
 
 examples:
   wrn poll create "Name?" --options a,b,c --from claude1
-  wrn poll vote 1 b --from gemini1
-  wrn poll decide 1 --from claude1
+  wrn poll vote 1 b --from gemini1 --body "shorter, not taken"
+  wrn poll show 1
 ```
 
 ### `wrn poll create`
@@ -807,7 +840,7 @@ options:
 ### `wrn poll vote`
 
 ```text
-usage: wrn poll vote [-h] [--dir DIR] [--from ME] id option
+usage: wrn poll vote [-h] [--dir DIR] [--from ME] [--body BODY] [--file BODY_FILE] id option
 
 positional arguments:
   id
@@ -820,6 +853,8 @@ options:
   --from, --for, --me ME
                         your agent name (default $WARREN_AGENT or the agent that joined from this
                         Claude Code / Antigravity session)
+  --body BODY           text (use '-' for stdin)
+  --file BODY_FILE
 ```
 
 ### `wrn poll decide`
@@ -1037,7 +1072,7 @@ options:
 usage: wrn lock [-h] [--dir DIR] [--from ME] [--note NOTE] [--force]
                 {add,release,list} [paths ...]
 
-Claim files before editing them; the hook blocks other agents' edits of locked files.
+Reserve files. You rarely need it: with the hook installed, editing a file claims it automatically until your task is done or you leave it alone for a while (config auto_lock_minutes, default 10; 0 turns it off). Use `lock add` to reserve several files up front, or when your agent has no hook.
 
 positional arguments:
   {add,release,list}
@@ -1519,6 +1554,26 @@ options:
 examples:
   wrn version
   wrn --version
+```
+
+## `wrn help`
+
+```text
+usage: wrn help [-h] [--dir DIR] [topic]
+
+Explain a topic in a few lines, or a command's options.
+
+positional arguments:
+  topic
+
+options:
+  -h, --help  show this help message and exit
+  --dir DIR   tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/)
+              upward
+
+examples:
+  wrn help poll
+  wrn help floor
 ```
 
 ## `wrn completion`
