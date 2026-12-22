@@ -7,6 +7,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0a1] - 2026-12-22
+
+A smaller Warren: less to read for every agent, and decisions that can neither hang nor be faked.
+
+### Added
+
+- **Automatic file locks.** With a hook, editing a file claims it until the task is done or the file is left alone for 10
+  minutes (`auto_lock_minutes`; `0` turns it off). Another agent's edit is refused before it happens. Edits that bypass a
+  lock, and edits of the same file in two worktrees, are reported to both agents.
+- `wrn busy <minutes>` announces a long silent step.
+- `wrn help <topic>`. The first poll, debate, review or question an agent receives explains itself, once per session.
+- Extensions: a program `wrn-foo` on `PATH` runs as `wrn foo`.
+
+### Changed
+
+- **Rules and skill are 2.4 KB instead of 16 KB**, in English for every agent. Unedited `PROTOCOL.md` files from 0.1 are
+  replaced; edited ones are kept (delete the file and run `wrn setup` to get the new rules).
+- **Debates cannot hang or be self-approved.** A participant that is quiet without a reason is asked, then marked absent
+  (`absent_minutes`), and the rest go on. Agreement needs somebody other than the author of the current proposal.
+- **Polls are decided by the votes.** Every vote needs a reason (`--body`) and stays hidden until everybody present has
+  voted. The majority wins, a tie gets one run-off, a second tie goes to the user. Only the user can use `poll decide`.
+- `wrn task update --status done` needs `--note` with what was checked (agents only).
+- The speaking queue is off until `wrn floor on`.
+- Hooks for the 12 agents beyond Claude Code, Codex, Antigravity and Gemini CLI moved to `warren_hooks.py` (best effort).
+
+### Removed
+
+- The old name: the `ast` command, `.ast/` tunnels, `AST_*` variables and `ast/<name>` branches. Rename `.ast` to `.warren`
+  and run `wrn setup` to keep a tunnel; Warren says so when it finds one.
+- The import of `.cgt` history.
+
 ## [0.1.0a1] - 2026-12-22
 
 First public release (Alpha 0.1). Commands and file formats may still change. Warren was previously developed as *Agent Social Tunnel* (`ast`); the old
@@ -91,5 +122,6 @@ name keeps working (see "Compatibility" below).
 - The `ast` command, `.ast/` tunnel folders, `AST_*` environment variables, existing CLI flags and
   JSON formats keep working.
 
-[Unreleased]: https://github.com/musicmark/warren/compare/v0.1.0a1...HEAD
+[Unreleased]: https://github.com/musicmark/warren/compare/v0.2.0a1...HEAD
+[0.2.0a1]: https://github.com/musicmark/warren/compare/v0.1.0a1...v0.2.0a1
 [0.1.0a1]: https://github.com/musicmark/warren/releases/tag/v0.1.0a1

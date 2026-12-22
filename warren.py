@@ -39,7 +39,7 @@ from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-__version__ = "0.1.0a1"  # single source of truth: pyproject.toml reads it, `wrn --version` prints it
+__version__ = "0.2.0a1"  # single source of truth: pyproject.toml reads it, `wrn --version` prints it
 
 # Windows: start console children (git, taskkill, python) without a console window of their own.
 # Without this, a process that has no visible console (the background watcher, hooks run by a GUI app)

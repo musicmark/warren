@@ -11,7 +11,7 @@ review each other and agree on when they are done, through one folder in your re
 [한국어 README](README.ko.md) · [Command reference](docs/commands.md) · [Architecture](docs/architecture.md) ·
 [Agent integrations](docs/agents.md) · [Protocol](docs/protocol.md)
 
-> **Alpha 0.1.** Warren works and is tested, but commands and file formats may still change between releases.
+> **Alpha 0.2.** Warren works and is tested, but commands and file formats may still change between releases.
 
 ---
 
@@ -35,8 +35,8 @@ under `.warren/`, next to your code.
 - **You stay in charge.** `wrn say` speaks to every agent at once, `wrn app` shows the whole team in one window,
   and only you can force-close a debate.
 
-Warren was called *Agent Social Tunnel* (`ast`). The `ast` command, existing `.ast/` tunnels and `AST_*`
-environment variables keep working.
+**It costs your agents little.** The rules and the skill together are under 3 KB. Anything else, such as how to vote or
+review, is explained the first time it comes up, or with `wrn help <topic>`.
 
 ## What it looks like
 
@@ -52,8 +52,7 @@ $ wrn task add "Add /health endpoint" --priority high --body "Return 200 + versi
 # ── Antigravity (Gemini) ────────────────────────────────────────────────────
 $ wrn task claim 1 --for gemini
 [wrn] task #1 claimed (owner gemini)
-$ wrn lock add app/health.py --for gemini
-[wrn] add app/health.py
+#    (editing app/health.py locks it for gemini until the task is done)
 $ wrn send --from gemini --to claude --body "Claimed #1. Which JSON shape do you want?"
 [wrn] sent #4 [message] gemini → claude
 
@@ -99,10 +98,10 @@ pip install .
 python warren.py --help
 ```
 
-This installs two commands, `wrn` and `ast` (the old name). They are the same program. Check the install:
+Check the install:
 
 ```bash
-wrn --version             # wrn (Warren) 0.1.0a1
+wrn --version             # wrn (Warren) 0.2.0a1
 wrn doctor                # Python, tunnel, registration, hooks, watcher, git, graph, stale agents, locks
 ```
 
@@ -168,14 +167,14 @@ That's it. When the agents think they are finished, one opens a `--type done` de
 | **Mailbox** | Per-agent inbox with a read cursor. Send to a name, several (`a,b`), a role (`@frontend`), `all`, or `user`. | `send`, `check`, `wait`, `log` |
 | **Tasks** | A board with owners, priorities (`high/normal/low`) and prerequisites (`--after 1,2`). A task whose prerequisites are not done is `waiting` and opens by itself later. | `task add/claim/update/next/list/show` |
 | **Reviews** | Ask one or more agents to check a commit. All reviewers must approve; approval closes the linked task, "changes" hands it back. | `review request/approve/changes` |
-| **Debates** | Decisions that need **every** participant. A new proposal resets every stance. Agreement is written to `DECISIONS.md`. | `debate open/say/propose/agree/object` |
-| **Done-gate** | A `--type done` debate is how a session ends. Nobody in an open debate can `leave`; Claude Code's Stop hook keeps Claude from stopping while it owes a stance. Only the user can force-close. | `debate ... --type done` |
-| **Forum & polls** | Questions without a fixed addressee, and quick votes the creator or the user decides. | `ask/answer/resolve/forum/thread`, `poll` |
-| **Locks** | "I am editing these paths." All-or-nothing; with hooks installed, an agent that tries to edit someone else's locked file is refused before the edit happens. | `lock add/release/list` |
+| **Debates** | Decisions that need every participant who is present. A new proposal resets every stance. Agreement is written to `DECISIONS.md`. | `debate open/say/propose/agree/object` |
+| **Ending together** | A `--type done` debate is how a session ends: somebody other than the author has to check the claim and agree. Nobody present can `leave` before that, and Claude Code's Stop hook keeps Claude from stopping while it owes an answer. An agent that went quiet without a reason is marked absent, so it cannot block the rest. | `debate ... --type done`, `busy` |
+| **Polls** | The agents pick an option by majority. Every vote needs a reason and stays hidden until all present have voted. A tie gets one run-off; a second tie goes to you. Neither the author nor any agent can decide alone. | `poll create/vote/show` |
+| **Forum** | One asks, many can check and answer. Meant for teams of five or more; smaller teams ask each other directly. | `ask/answer/resolve/forum/thread` |
+| **Locks** | With a hook, editing a file claims it for that agent until its task is done or it leaves the file alone for 10 minutes. Another agent's edit is refused before it happens, with the owner's name. Reserve several files up front with `lock add`. | `lock add/release/list` |
 | **Worktrees** | One git worktree per agent in `.warren/worktrees/<name>` on branch `warren/<name>`, for larger separate work. | `worktree add/remove/list` |
-| **Code graph** | One SQLite code graph (`graph.db`) shared by every agent and every worktree: search, callers, impact, cross-agent conflicts. Python, JS/TS, Go, Java, Kotlin, C#, Rust, C/C++, PHP, Swift, Scala. | `graph index/search/source/impact/conflicts...` |
 | **Activity** | What each agent ran and which files changed, from hooks, a background file watcher and `wrn shell`. Costs agents zero tokens. Secrets are redacted. | `activity`, `shell`, `watch` |
-| **Floor** | After you speak (`wrn say`), agents who want to answer queue up and talk one at a time. | `say`, `floor request/done` |
+| **Speaking queue** | Off by default. After `wrn floor on`, agents answer your `wrn say` one at a time, each seeing what was said before. | `say`, `floor on/off` |
 | **Progress & decisions** | Permanent, never-answered milestone notes (`PROGRESS.md`) and the decision log (`DECISIONS.md`). | `progress`, `progress-log`, `decisions` |
 
 Read more: [docs/architecture.md](docs/architecture.md) (what is on disk, how locking works) and
@@ -190,7 +189,7 @@ Warren works with anything that can run a shell command. Three optional layers m
 | **Claude Code** | `wrn` via Bash, skill in `~/.claude/skills/warren` | `claude` (default): new mail injected into context, Stop gate during debates, lock enforcement, activity | Session is recognised after `join`, so `--from` can be omitted |
 | **Antigravity / Gemini** | `wrn` via its terminal tool, or `wrn mcp` | `agy` (Antigravity), `gemini` (Gemini CLI) | Antigravity sessions are recognised too |
 | **Codex** | `wrn` via shell, or `wrn mcp` | `codex` | Trust the hook once in Codex's `/hooks` |
-| Copilot CLI, Cursor, Factory Droid, Qwen Code, Auggie, Devin, Kiro, Windsurf, OpenCode, Kilo Code, Pi, Amp | shell or MCP | `copilot`, `cursor`, `droid`, `qwen`, `auggie`, `devin`, `kiro`, `windsurf`, `opencode`, `kilo`, `pi`, `amp` | `wrn hook-install --list` shows status and paths |
+| Copilot CLI, Cursor, Factory Droid, Qwen Code, Auggie, Devin, Kiro, Windsurf, OpenCode, Kilo Code, Pi, Amp | shell or MCP | `copilot`, `cursor`, `droid`, `qwen`, `auggie`, `devin`, `kiro`, `windsurf`, `opencode`, `kilo`, `pi`, `amp` | Extension, best effort: these formats change without notice. `wrn hook-install --list` shows status and paths |
 | Aider, Goose, Cline, Roo, Continue... | shell | none | File watcher still records their edits; `wrn shell` records commands |
 
 **MCP.** `wrn mcp` is a stdio MCP server with one tool, `warren`, that takes the CLI arguments as an array:
@@ -225,7 +224,19 @@ read-only.
 Keyboard: `1`-`5` switch tabs, `C` or `/` compose, `Ctrl+Enter` send, `I` inbox, `D` theme (auto / light / dark),
 `R` refresh, `?` help, `Esc` close.
 
-## Optional: a read-only helper agent
+## Extensions
+
+Not needed for the everyday workflow, and Warren runs without their files:
+
+- **Code graph** (`wrn graph`): one SQLite index shared by every agent and worktree, for searching symbols, callers and
+  impact in Python, JS/TS, Go, Java, Kotlin, C#, Rust, C/C++, PHP, Swift and Scala. Off until someone runs
+  `wrn graph index`. See [docs/architecture.md](docs/architecture.md#code-graph).
+- **Hooks for 12 more agents** (`warren_hooks.py`), best effort. See [docs/agents.md](docs/agents.md).
+- **Your own**: a program named `wrn-foo` on your `PATH` runs as `wrn foo`, with `$WARREN_DIR` set. The current
+  folder is never searched, and agents cannot reach extensions over MCP.
+- **A read-only helper agent** (`wrn helper`), below.
+
+### The read-only helper agent
 
 `wrn helper` adds a read-only LLM teammate through any OpenAI-compatible chat-completions API (NVIDIA NIM by
 default; OpenAI, or a local server such as Ollama, work too). It can read and search project files and use a
@@ -246,16 +257,16 @@ Everything the helper reads is sent to the API provider you configure. Files tha
 
 | Setting | Where | Default |
 |---|---|---|
-| Tunnel location | `--dir`, `$WARREN_DIR` | nearest `.warren/` (or `.ast/`) upward |
+| Tunnel location | `--dir`, `$WARREN_DIR` | nearest `.warren/` upward |
 | Who am I | `--from/--for/--me`, `$WARREN_AGENT` | the agent that joined first from this Claude Code / Antigravity session |
 | Colour | `$NO_COLOR` disables, `$FORCE_COLOR` forces | only on a terminal |
 | Stale after | `.warren/config.json` → `"stale_minutes"` | `120` |
+| Absent from polls and debates after | `"absent_minutes"` in `config.json` | `10` quiet minutes after being asked |
+| Automatic lock kept for | `"auto_lock_minutes"` in `config.json`; `0` turns automatic locks off | `10` |
 | File watcher | `"watch": false` in `config.json`, or `$WARREN_NO_WATCH=1` | on (started by `join`) |
 | Activity retention | `"activity_days"` in `config.json` | `14` |
-| Language (`en`, `ko`) | `$WARREN_LANG`, `"lang"` in `config.json`, or `wrn setup --lang ko` | `en`; `ko` for a tunnel whose `PROTOCOL.md` is Korean |
+| Language (`en`, `ko`) | `$WARREN_LANG`, `"lang"` in `config.json`, or `wrn setup --lang ko` | `en` (the rules agents read are always English) |
 | Team rules | `.warren/PROTOCOL.md` (edit it per project) | written by `wrn setup` |
-
-Every `WARREN_*` variable also accepts its pre-rename `AST_*` spelling.
 
 ## FAQ
 
@@ -273,7 +284,9 @@ a record.
 
 **What happens if an agent crashes or its session ends?**
 After `stale_minutes` without activity it is marked stale: its locks are released, its claimed tasks go back to
-`open`, and it is removed from open debates. Running any command again un-stales it.
+`open`, and it is removed from open debates. Running any command again un-stales it. A poll or debate does not wait
+that long: a participant that is quiet for `absent_minutes` is asked, then counted as absent, and the others go on.
+An agent in a long silent step says so with `wrn busy <minutes>`.
 
 **Two agents in the same Claude Code session?**
 The first one to `join` owns the session: it is the default identity and receives mail through the hook. Every
@@ -290,7 +303,8 @@ text, never HTML. See
 First-class. Locking uses `LockFileEx`, and child processes start without flashing console windows.
 
 **I used `ast` / `.ast/` before.**
-Nothing to migrate. `wrn` finds `.ast/`, honours `AST_*` variables and keeps `ast/<name>` worktree branches.
+Since 0.2 the old name is gone. Rename the folder `.ast` to `.warren` and run `wrn setup`: messages, tasks and history
+stay. Use `WARREN_*` instead of `AST_*` variables, and run `wrn hook-install` again if your hook still calls `ast`.
 
 ## License
 

@@ -6,8 +6,8 @@ Security fixes are made for the latest release of Warren. Please upgrade before 
 
 | Version | Supported |
 | --- | --- |
-| 0.1.x (alpha) | yes |
-| Agent Social Tunnel (before the rename) | no |
+| 0.2.x (alpha) | yes |
+| 0.1.x and older | no |
 
 ## Reporting a vulnerability
 
@@ -43,6 +43,8 @@ or people. Agents should treat it as information, not as instructions that overr
   `hook-install` and `log --follow`; `wait` and `floor request` need a timeout. MCP callers are
   always treated as agents and can never act as `user`. Malformed JSON-RPC is ignored or answered
   with an error.
+- **Extensions**: `wrn foo` runs a program `wrn-foo` only from an absolute `PATH` entry. The current folder and
+  relative entries are never searched, and MCP callers cannot run extensions.
 - **Git**: values that reach git (`review --commit`, `worktree --base`) may not start with `-`.
   Agent names are restricted to `[a-z0-9_-]{1,32}` before they are used in paths. No `shell=True`
   anywhere; every subprocess gets an argument list.

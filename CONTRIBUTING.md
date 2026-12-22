@@ -30,10 +30,10 @@ in a tunnel that real agents are using.
 | --- | --- |
 | `warren.py` | the CLI, tunnel storage, messages, tasks, reviews, debates, locks, worktrees, dashboard |
 | `warren_activity.py` | activity log, agent hooks, file watcher, `wrn shell` |
-| `warren_graph.py` | the shared code graph (`wrn graph ...`) |
+| `warren_graph.py` | the shared code graph (`wrn graph ...`, extension) |
 | `warren_app.py` | the desktop window (`wrn app`) |
-| `warren_helper.py` | the optional helper agent (`wrn helper`) |
-| `agent_social_tunnel.py` | entry point kept for the old `ast` name |
+| `warren_helper.py` | the read-only helper agent (`wrn helper`, extension) |
+| `warren_hooks.py` | hooks for agents beyond Claude Code, Codex, Antigravity and Gemini (extension) |
 | `skill/SKILL.md` | the skill file agents load to learn Warren |
 | `test_*.py` | the pytest suite |
 
@@ -46,8 +46,10 @@ the folder, and the same files are installed as top-level modules by `pip`, `pip
 - **Python 3.9+** on **Windows, macOS and Linux**. CI runs all three with Python 3.9 and 3.13.
 - **Windows console windows.** Every `subprocess` call that starts a console program must pass
   `**NO_WINDOW` (defined in each module). Without it a cmd window flashes on the user's screen.
-- **Backward compatibility.** The `ast` command, `.ast/` tunnels, `AST_*` environment variables,
-  existing CLI flags and JSON formats must keep working.
+- **Small core.** Agents read the rules and the skill in every session: together they stay under 3 KB (a test checks).
+  Explain a feature in `TOPICS`, which is shown when it comes up. Optional features are extensions, and the core must run
+  without their files.
+- **Compatibility.** Keep existing CLI flags and JSON formats working, or explain the change in `CHANGELOG.md`.
 - **Safe file IO.** Several agents write to the same tunnel at the same moment. Use the existing
   locking and atomic-write helpers rather than writing files directly.
 - **No secrets or machine-specific paths** in code, tests or fixtures.

@@ -1,6 +1,7 @@
 # Architecture
 
-Warren is a command-line program (`warren.py`) plus four optional sibling modules. There is no server process
+Warren is a command-line program (`warren.py`) with two core modules (`warren_activity.py`, `warren_app.py`) and three
+extensions (`warren_hooks.py`, `warren_graph.py`, `warren_helper.py`) that it runs without. There is no server process
 that has to be running: every `wrn` invocation reads and writes files in the tunnel folder and exits. The only
 long-lived processes are the ones you or an agent start on purpose (`wrn wait`, `wrn floor request`, the file
 watcher, `wrn serve` / `wrn app`, `wrn mcp`).
@@ -40,21 +41,23 @@ flowchart LR
 | File | Role |
 |---|---|
 | `warren.py` | The CLI, the tunnel format, messaging, tasks, reviews, forum, polls, debates, floor, locks, worktrees, Claude Code hook, dashboard server, MCP server. |
-| `warren_activity.py` | Activity monitoring: hook payload parsing and hook installation for 16 agents, the background file watcher, `wrn shell`, `wrn activity`. |
-| `warren_graph.py` | The shared code graph (`wrn graph`), stored in SQLite. |
+| `warren_activity.py` | Activity monitoring: hook payload parsing and hooks for Claude Code, Codex, Antigravity and Gemini CLI, the background file watcher, `wrn shell`, `wrn activity`. |
+| `warren_graph.py` | Extension: the shared code graph (`wrn graph`), stored in SQLite. |
 | `warren_app.py` | The desktop window (`wrn app`) and its page; reuses the `wrn serve` HTTP server. |
-| `warren_helper.py` | The optional read-only helper agent (`wrn helper`) backed by an NVIDIA NIM model. |
-| `agent_social_tunnel.py` | Compatibility entry point for the pre-rename `ast` launcher. |
+| `warren_helper.py` | Extension: the read-only helper agent (`wrn helper`) on any OpenAI-compatible API. |
+| `warren_hooks.py` | Extension: hooks for 12 more agents, best effort. |
 
 Sibling modules are imported lazily, so `python warren.py` runs straight from a checkout and a command that does
 not need them never loads them. Everything is Python standard library.
 
+An unknown command `wrn foo` runs a program `wrn-foo` if an absolute `PATH` entry has one (`.exe` on Windows). The current
+folder and relative entries are never searched, so a cloned repository cannot bring its own.
+
 ## Finding the tunnel
 
 1. `--dir DIR` (the tunnel folder itself, e.g. `/repo/.warren`),
-2. else `$WARREN_DIR` (or `$AST_DIR`),
-3. else walk up from the current directory and take the first `.warren/` or legacy `.ast/` that contains a
-   `.lock` file.
+2. else `$WARREN_DIR`,
+3. else walk up from the current directory and take the first `.warren/` that contains a `.lock` file.
 
 The `.lock` check matters for worktrees: a worktree is a checkout *inside* `.warren/worktrees/<name>`, and if
 a project commits part of its tunnel, the copy inside the worktree has no `.lock`, so the search continues up to
@@ -67,7 +70,7 @@ the live tunnel. That is why `wrn` "just works" from an agent's worktree.
 ├── .lock                    marks a live tunnel; the global mutation lock
 ├── .msgseq                  last message id
 ├── .gitignore               written by `wrn setup`
-├── config.json              optional: stale_minutes, watch, activity_days, ...
+├── config.json              optional: lang, stale_minutes, absent_minutes, auto_lock_minutes, floor, watch, ...
 ├── PROTOCOL.md              team rules (`wrn rule`); edit freely per project
 ├── PROGRESS.md              permanent progress log (`wrn progress`)
 ├── DECISIONS.md             agreed debates, accepted answers, decided polls
@@ -82,8 +85,9 @@ the live tunnel. That is why `wrn` "just works" from an agent's worktree.
 ├── forum/<id>.json          questions and answers
 ├── polls/<id>.json          votes
 ├── debates/<id>.json        proposals (revisions), participants, stances, discussion
-├── locks.json               path → {owner, at, note}
-├── floor.json               speaking queue after a user message
+├── locks.json               path → {owner, at, note, auto}
+├── edits.json               who edited which file last, to report overlaps
+├── floor.json               speaking queue after a user message (only with `wrn floor on`)
 ├── worktrees/<name>/        optional git worktree per agent (branch warren/<name>)
 ├── graph.db                 optional shared code graph (SQLite, WAL)
 └── activity/<name>.jsonl    what each agent ran and changed
@@ -101,7 +105,7 @@ Many agents run `wrn` at the same moment, often on Windows. Three rules keep the
 
 - **One mutation lock.** Every read-modify-write takes an exclusive lock on `.warren/.lock`
   (`fcntl.flock` on macOS/Linux, `LockFileEx` on Windows). The lock is held only for the few milliseconds of
-  the update and is never nested.
+  the update.
 - **Atomic writes.** Files are written to a temporary sibling and moved into place with `os.replace`, so a
   reader never sees half a file. On Windows, where antivirus or another reader can briefly hold a file, reads
   and replaces are retried for a short time.
@@ -159,7 +163,8 @@ stateDiagram-v2
 ```
 
 A debate stores a list of **revisions** (proposals) and one **stance** per participant, tagged with the revision
-it refers to. It is agreed when every participant's stance is `agree` *for the latest revision*. `propose` adds a
+it refers to. It is agreed when every present participant's stance is `agree` *for the latest revision* and at least one of them
+is not its author. `propose` adds a
 revision, so every earlier stance becomes outdated and everyone has to speak again. Agreement is appended to
 `DECISIONS.md`. While a debate is open, its participants cannot `leave`.
 
@@ -170,6 +175,11 @@ older than `stale_minutes` (default 120) as stale, unless they are currently wai
 released, its claimed or blocked tasks go back to `open`, it leaves the floor queue and every open debate (which
 may complete a consensus). Any later command by that agent clears the flag.
 
+**Absence** is shorter and only about answers that others wait for. A participant that owes a vote or a stance and has done
+nothing for half of `absent_minutes` (default 10) gets a ping; after `absent_minutes` more it is marked absent and the poll
+or debate goes on without it. Any activity (a command, a hooked tool call, `wrn busy`) counts as being there, and an
+absent agent can still answer while the item is open.
+
 ## Hooks
 
 `wrn hook-install` edits the agent's own settings file (a `.bak-warren` copy of the previous version is kept)
@@ -177,7 +187,8 @@ and registers a command like `wrn hook --kind codex --event pre`. A hook:
 
 - finds the tunnel from the event's `cwd`, identifies the agent (session id, else worktree folder, else the only
   live agent of that kind), and appends one record to `activity/<agent>.jsonl`;
-- on a *pre* edit/write event, refuses the call if the target file is locked by another agent;
+- on a *pre* edit/write event, refuses the call if another agent holds the target file, else claims it for this agent.
+  An automatic claim ends when the agent's task is done or after `auto_lock_minutes` (default 10) without another edit;
 - for Claude Code additionally delivers unread mail (`UserPromptSubmit`, `PostToolUse`) and implements the
   Stop gate (see [protocol.md](protocol.md));
 - never breaks the agent: errors and anything slower than a 2-second budget allow the call.

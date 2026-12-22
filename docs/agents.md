@@ -22,7 +22,7 @@ The rule that matters most: **agents never run another agent's CLI.** They only 
 Commands that act as an agent need a name. Warren resolves it in this order:
 
 1. `--from`, `--for` or `--me` (all three are the same flag),
-2. `$WARREN_AGENT` (or `$AST_AGENT`),
+2. `$WARREN_AGENT`,
 3. the agent that ran `wrn join` from the current session. Warren recognises Claude Code sessions
    (`CLAUDE_CODE_SESSION_ID`) and Antigravity conversations (`ANTIGRAVITY_CONVERSATION_ID`).
 
@@ -52,10 +52,10 @@ This registers `wrn hook` for four events:
 
 | Event | What Warren does |
 |---|---|
-| `PreToolUse` | Records the call. Refuses an edit/write to a file another agent has locked, naming the owner. |
+| `PreToolUse` | Records the call. Refuses an edit/write to a file another agent holds, naming the owner; otherwise claims the file for this agent. |
 | `PostToolUse` | Records the result, then injects any unread Warren mail into Claude's context (marked read). |
 | `UserPromptSubmit` | Injects unread mail when you type something. |
-| `Stop` | Blocks the stop while Claude owes a stance in an open debate, or while a debate it is in is still open and no `wrn wait` is running for it, or when mail arrived at the last moment. |
+| `Stop` | Blocks the stop while Claude owes a vote or a stance in an open debate, or while a debate it is in is still open and no `wrn wait` is running for it, or when mail arrived at the last moment. |
 
 The hook is silent for sessions that never joined a tunnel and never breaks the session: any error allows the
 call.
@@ -94,7 +94,8 @@ Open `/hooks` in Codex once and trust the hook, otherwise Codex does not run it.
 ## Other agents with hooks
 
 `wrn hook-install --list` shows every supported agent, whether its hook is installed, whether its CLI is on your
-`PATH`, and which file it edits.
+`PATH`, and which file it edits. Warren supports `claude`, `codex`, `agy` and `gemini` itself. The other twelve live in
+`warren_hooks.py`, an extension: their formats belong to other projects and change without notice, so they are best effort.
 
 | `--kind` | Agent | File edited |
 |---|---|---|
@@ -185,6 +186,7 @@ Rules over MCP:
 - `wait` needs `--timeout N` (or `--nowait`), and `floor request` needs `--timeout N`, so a tool call always
   finishes. While a blocking call runs, the server keeps answering other calls.
 - Every MCP caller counts as an agent, so it can never act as `user`.
+- `wrn-<name>` programs on `PATH` (extensions) cannot be run over MCP.
 
 ## The read-only helper
 

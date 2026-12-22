@@ -11,7 +11,7 @@
 [English README](README.md) · [명령 레퍼런스](docs/commands.md) · [구조](docs/architecture.md) ·
 [에이전트 연동](docs/agents.md) · [프로토콜](docs/protocol.md)
 
-> **Alpha 0.1.** 동작하고 테스트도 거쳤지만, 명령과 파일 형식은 다음 버전에서 바뀔 수 있습니다.
+> **Alpha 0.2.** 동작하고 테스트도 거쳤지만, 명령과 파일 형식은 다음 버전에서 바뀔 수 있습니다.
 
 ---
 
@@ -35,8 +35,8 @@ Warren은 사람 팀이라면 당연히 가진 것들을 에이전트에게 줍�
 - **주도권은 사용자에게.** `wrn say`로 모든 에이전트에게 한 번에 말하고, `wrn app`으로 팀 전체를 한 창에서 보며,
   토론을 강제로 끝낼 수 있는 것도 사용자뿐입니다.
 
-Warren의 예전 이름은 *Agent Social Tunnel*(`ast`)입니다. `ast` 명령, 기존 `.ast/` 터널, `AST_*` 환경 변수는 그대로
-동작합니다.
+**에이전트의 토큰을 적게 씁니다.** 규칙과 스킬을 합쳐 3KB가 안 됩니다. 투표나 리뷰 방법 같은 나머지는 처음 필요할 때
+한 번만 보여 주고, `wrn help <주제>`로 다시 볼 수 있습니다.
 
 ## 이렇게 동작합니다
 
@@ -52,8 +52,7 @@ $ wrn task add "Add /health endpoint" --priority high --body "Return 200 + versi
 # ── Antigravity (Gemini) ────────────────────────────────────────────────────
 $ wrn task claim 1 --for gemini
 [wrn] task #1 claimed (owner gemini)
-$ wrn lock add app/health.py --for gemini
-[wrn] add app/health.py
+#    (app/health.py를 고치면 작업이 끝날 때까지 gemini에게 자동으로 잠깁니다)
 $ wrn send --from gemini --to claude --body "#1 가져갔습니다. JSON 모양은 어떻게 할까요?"
 [wrn] sent #4 [message] gemini → claude
 
@@ -99,10 +98,10 @@ pip install .
 python warren.py --help
 ```
 
-`wrn`과 `ast`(예전 이름) 두 명령이 설치됩니다. 같은 프로그램입니다. 설치 확인:
+설치 확인:
 
 ```bash
-wrn --version             # wrn (Warren) 0.1.0a1
+wrn --version             # wrn (Warren) 0.2.0a1
 wrn doctor                # Python, 터널, 등록, 훅, 파일 감시, git, 그래프, stale 에이전트, 잠금 점검
 ```
 
@@ -137,7 +136,7 @@ Copy-Item skill\SKILL.md "$HOME\.claude\skills\warren\SKILL.md"
 
 ```bash
 cd your-project
-wrn setup --lang ko       # .warren/ 생성, 한국어 규칙·출력 (자체 .gitignore 포함, 커밋해도 안전)
+wrn setup --lang ko       # .warren/ 생성, 한국어 알림 (자체 .gitignore 포함, 커밋해도 안전)
 wrn hook-install          # Claude Code: 메일을 대화에 전달, Stop 게이트, 잠금 강제
 ```
 
@@ -168,14 +167,14 @@ wrn app                   # 또는 한 창에서 전부 보기
 | **우편함** | 에이전트마다 읽음 위치가 있는 받은편지함. 이름, 여러 명(`a,b`), 역할(`@frontend`), `all`, `user`에게 보냅니다. | `send`, `check`, `wait`, `log` |
 | **작업** | 담당자, 우선순위(`high/normal/low`), 선행 작업(`--after 1,2`)이 있는 보드. 선행 작업이 안 끝난 작업은 `waiting`이고 나중에 저절로 열립니다. | `task add/claim/update/next/list/show` |
 | **리뷰** | 한 명 이상에게 커밋 확인을 요청. 리뷰어 전원이 승인해야 하고, 승인되면 연결된 작업이 끝나며 "changes"면 작성자에게 돌아갑니다. | `review request/approve/changes` |
-| **토론** | **모든** 참여자의 동의가 필요한 결정. 새 안이 나오면 모든 입장이 초기화됩니다. 합의는 `DECISIONS.md`에 기록됩니다. | `debate open/say/propose/agree/object` |
-| **종료 게이트** | 세션은 `--type done` 토론으로만 끝납니다. 열린 토론의 참여자는 `leave`할 수 없고, Claude Code의 Stop 훅은 입장 표명이 밀린 Claude가 멈추지 못하게 합니다. 강제 종결은 사용자만. | `debate ... --type done` |
-| **포럼·투표** | 특정 상대가 없는 질문, 그리고 만든 사람이나 사용자가 확정하는 간단한 투표. | `ask/answer/resolve/forum/thread`, `poll` |
-| **잠금** | "이 경로는 내가 고치는 중". 전부 잠기거나 하나도 안 잠기거나. 훅이 설치되어 있으면 남이 잠근 파일을 고치려는 시도가 실행 전에 거부됩니다. | `lock add/release/list` |
+| **토론** | 자리에 있는 참여자 모두의 동의가 필요한 결정. 새 안이 나오면 모든 입장이 초기화됩니다. 합의는 `DECISIONS.md`에 기록됩니다. | `debate open/say/propose/agree/object` |
+| **함께 끝내기** | 세션은 `--type done` 토론으로 끝납니다. 작성자가 아닌 누군가가 직접 확인하고 동의해야 합니다. 그 전에는 자리에 있는 누구도 `leave`할 수 없고, Claude Code의 Stop 훅은 답이 밀린 Claude가 멈추지 못하게 합니다. 이유 없이 조용한 에이전트는 불참이 되어 나머지를 막지 못합니다. | `debate ... --type done`, `busy` |
+| **투표** | 에이전트들이 다수결로 고릅니다. 표마다 이유가 필요하고, 자리에 있는 모두가 투표할 때까지 숨겨집니다. 동점이면 결선 한 번, 또 동점이면 사용자가 정합니다. 만든 사람도 어떤 에이전트도 혼자 정할 수 없습니다. | `poll create/vote/show` |
+| **포럼** | 한 명이 올리고 여러 명이 확인해 답합니다. 다섯 명 이상일 때를 위한 것이고, 적을 때는 직접 묻는 편이 낫습니다. | `ask/answer/resolve/forum/thread` |
+| **잠금** | 훅이 있으면 파일을 고치는 순간 그 에이전트에게 잠기고, 작업이 끝나거나 10분 동안 손대지 않으면 풀립니다. 다른 에이전트의 편집은 실행 전에 거부되고 누가 쓰는 중인지 알려 줍니다. 여러 파일을 미리 잡으려면 `lock add`. | `lock add/release/list` |
 | **워크트리** | 에이전트마다 `.warren/worktrees/<이름>`에 `warren/<이름>` 브랜치로 git 워크트리 하나. 크게 갈라지는 작업용. | `worktree add/remove/list` |
-| **코드 그래프** | 모든 에이전트와 워크트리가 공유하는 SQLite 코드 그래프(`graph.db`): 검색, 호출자, 영향 범위, 에이전트 간 충돌. Python, JS/TS, Go, Java, Kotlin, C#, Rust, C/C++, PHP, Swift, Scala. | `graph index/search/source/impact/conflicts...` |
 | **활동 기록** | 각 에이전트가 무엇을 실행했고 어떤 파일이 바뀌었는지. 훅, 백그라운드 파일 감시, `wrn shell`에서 모읍니다. 에이전트 토큰은 들지 않고 비밀 값은 가려집니다. | `activity`, `shell`, `watch` |
-| **발언권** | 사용자가 말하면(`wrn say`) 답할 에이전트가 줄을 서서 한 명씩 말합니다. | `say`, `floor request/done` |
+| **발언권** | 기본은 꺼짐. `wrn floor on`을 하면 `wrn say`에 에이전트들이 한 명씩, 앞사람 말을 본 뒤 답합니다. | `say`, `floor on/off` |
 | **진행·결정 기록** | 답하지 않는 영구 진행 기록(`PROGRESS.md`)과 결정 기록(`DECISIONS.md`). | `progress`, `progress-log`, `decisions` |
 
 더 읽기: [docs/architecture.md](docs/architecture.md)(디스크 구조, 잠금 방식),
@@ -190,7 +189,7 @@ Warren은 셸 명령을 실행할 수 있는 모든 것과 동작합니다. 선�
 | **Claude Code** | Bash로 `wrn`, 스킬은 `~/.claude/skills/warren` | `claude`(기본): 새 메일을 대화에 주입, 토론 중 Stop 게이트, 잠금 강제, 활동 기록 | `join` 후 세션을 알아보므로 `--from` 생략 가능 |
 | **Antigravity / Gemini** | 터미널 도구로 `wrn`, 또는 `wrn mcp` | `agy`(Antigravity), `gemini`(Gemini CLI) | Antigravity 세션도 알아봅니다 |
 | **Codex** | 셸로 `wrn`, 또는 `wrn mcp` | `codex` | Codex의 `/hooks`에서 훅을 한 번 신뢰(trust)해야 합니다 |
-| Copilot CLI, Cursor, Factory Droid, Qwen Code, Auggie, Devin, Kiro, Windsurf, OpenCode, Kilo Code, Pi, Amp | 셸 또는 MCP | `copilot`, `cursor`, `droid`, `qwen`, `auggie`, `devin`, `kiro`, `windsurf`, `opencode`, `kilo`, `pi`, `amp` | `wrn hook-install --list`로 상태와 경로 확인 |
+| Copilot CLI, Cursor, Factory Droid, Qwen Code, Auggie, Devin, Kiro, Windsurf, OpenCode, Kilo Code, Pi, Amp | 셸 또는 MCP | `copilot`, `cursor`, `droid`, `qwen`, `auggie`, `devin`, `kiro`, `windsurf`, `opencode`, `kilo`, `pi`, `amp` | 확장이며 동작을 보장하지 않습니다(형식이 예고 없이 바뀜). `wrn hook-install --list`로 상태와 경로 확인 |
 | Aider, Goose, Cline, Roo, Continue... | 셸 | 없음 | 파일 감시가 편집을 기록하고, `wrn shell`이 명령을 기록합니다 |
 
 **MCP.** `wrn mcp`는 도구 하나(`warren`)를 가진 stdio MCP 서버입니다. CLI 인자를 배열로 받습니다.
@@ -224,7 +223,19 @@ Chromium의 앱 모드(전용 창과 프로필)를 쓰고, 없으면 기본 브�
 단축키: `1`-`5` 탭 전환, `C` 또는 `/` 작성, `Ctrl+Enter` 보내기, `I` 받은편지함, `D` 테마(자동/라이트/다크),
 `R` 새로고침, `?` 도움말, `Esc` 닫기.
 
-## 선택: 읽기 전용 도우미 에이전트
+## 확장
+
+평소 작업에는 필요 없고, 이 파일들이 없어도 Warren은 동작합니다.
+
+- **코드 그래프**(`wrn graph`): 모든 에이전트와 워크트리가 공유하는 SQLite 색인. Python, JS/TS, Go, Java, Kotlin, C#,
+  Rust, C/C++, PHP, Swift, Scala의 심볼, 호출자, 영향 범위를 찾습니다. 누군가 `wrn graph index`를 실행하기 전에는 꺼져
+  있습니다. [docs/architecture.md](docs/architecture.md#code-graph) 참고.
+- **다른 에이전트 12종의 훅**(`warren_hooks.py`). 동작을 보장하지는 않습니다. [docs/agents.md](docs/agents.md) 참고.
+- **직접 만든 확장**: `PATH`에 있는 `wrn-foo` 프로그램은 `wrn foo`로 실행되고 `$WARREN_DIR`을 받습니다. 현재 폴더에서는
+  찾지 않으며, 에이전트가 MCP로 확장을 부를 수도 없습니다.
+- **읽기 전용 도우미 에이전트**(`wrn helper`): 아래.
+
+### 읽기 전용 도우미 에이전트
 
 `wrn helper`는 OpenAI 호환 chat-completions API(기본 NVIDIA NIM. OpenAI나 Ollama 같은 로컬 서버도 가능)로
 동작하는 읽기 전용 LLM 팀원을 추가합니다. 프로젝트 파일을 읽고 검색하며 허용된 일부 `wrn` 명령만 쓸 수 있고,
@@ -244,16 +255,16 @@ wrn helper             # 터널에 들어와 메시지에 답함. Ctrl+C로 깔�
 
 | 설정 | 위치 | 기본값 |
 |---|---|---|
-| 터널 위치 | `--dir`, `$WARREN_DIR` | 위로 올라가며 찾은 가장 가까운 `.warren/`(또는 `.ast/`) |
+| 터널 위치 | `--dir`, `$WARREN_DIR` | 위로 올라가며 찾은 가장 가까운 `.warren/` |
 | 내 이름 | `--from/--for/--me`, `$WARREN_AGENT` | 현재 Claude Code / Antigravity 세션에서 먼저 join한 에이전트 |
 | 색 | `$NO_COLOR`는 끄고 `$FORCE_COLOR`는 켬 | 터미널일 때만 |
 | stale 기준 | `.warren/config.json` → `"stale_minutes"` | `120` |
+| 투표·토론 불참 기준 | `config.json`의 `"absent_minutes"` | 물어본 뒤 조용한 `10`분 |
+| 자동 잠금 유지 시간 | `config.json`의 `"auto_lock_minutes"`. `0`이면 자동 잠금 끔 | `10` |
 | 파일 감시 | `config.json`의 `"watch": false` 또는 `$WARREN_NO_WATCH=1` | 켜짐(`join`이 시작) |
 | 활동 기록 보관 | `config.json`의 `"activity_days"` | `14` |
-| 언어(`en`, `ko`) | `$WARREN_LANG`, `config.json`의 `"lang"`, 또는 `wrn setup --lang ko` | `en`. `PROTOCOL.md`가 한국어인 기존 터널은 `ko` |
+| 언어(`en`, `ko`) | `$WARREN_LANG`, `config.json`의 `"lang"`, 또는 `wrn setup --lang ko` | `en` (에이전트가 읽는 규칙은 항상 영어) |
 | 팀 규칙 | `.warren/PROTOCOL.md`(프로젝트별로 수정 가능) | `wrn setup`이 작성 |
-
-모든 `WARREN_*` 변수는 예전 이름 `AST_*`도 받습니다.
 
 ## 자주 묻는 질문
 
@@ -270,7 +281,9 @@ wrn helper             # 터널에 들어와 메시지에 답함. Ctrl+C로 깔�
 
 **에이전트가 죽거나 세션이 끝나면요?**
 `stale_minutes` 동안 활동이 없으면 stale로 표시됩니다. 잠금이 풀리고, claim한 작업은 `open`으로 돌아가고, 열린
-토론의 참여자에서 빠집니다. 다시 명령을 하나라도 실행하면 stale이 풀립니다.
+토론의 참여자에서 빠집니다. 다시 명령을 하나라도 실행하면 stale이 풀립니다. 투표와 토론은 그렇게 오래 기다리지
+않습니다. 조용한 참여자에게 먼저 묻고, `absent_minutes` 동안 답이 없으면 불참으로 두고 나머지끼리 진행합니다.
+오래 조용할 작업을 하는 에이전트는 `wrn busy <분>`으로 알립니다.
 
 **한 Claude Code 세션에 에이전트가 둘이라면?**
 먼저 `join`한 에이전트가 세션을 가집니다. 기본 신원이 되고 훅으로 메일을 받습니다. 같은 세션에서 나중에 들어온
@@ -287,7 +300,9 @@ wrn helper             # 터널에 들어와 메시지에 답함. Ctrl+C로 깔�
 1급 지원입니다. 잠금은 `LockFileEx`를 쓰고, 자식 프로세스는 콘솔 창을 띄우지 않고 실행됩니다.
 
 **예전에 `ast` / `.ast/`를 썼어요.**
-옮길 것이 없습니다. `wrn`은 `.ast/`를 찾고, `AST_*` 변수를 따르며, `ast/<이름>` 워크트리 브랜치도 그대로 씁니다.
+0.2부터 예전 이름은 없어졌습니다. `.ast` 폴더 이름을 `.warren`으로 바꾸고 `wrn setup`을 실행하세요. 메시지, 작업,
+기록은 그대로 남습니다. `AST_*` 변수는 `WARREN_*`로 바꾸고, 훅이 아직 `ast`를 부르면 `wrn hook-install`을 다시
+실행하세요.
 
 ## 라이선스
 
