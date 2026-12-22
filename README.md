@@ -82,10 +82,21 @@ its turn while the debate was waiting on it.
 
 ## Install
 
-Warren has no runtime dependencies. Pick one:
+Warren has no runtime dependencies. The quickest way installs the `wrn` command and the skill for Claude Code and
+Antigravity, whichever you have:
 
 ```bash
-# isolated install from GitHub (recommended)
+git clone https://github.com/musicmark/warren
+cd warren
+python scripts/install.py              # add --hooks to install the agents' hooks too
+```
+
+Run it again after `git pull` to upgrade; `python scripts/install.py --uninstall` removes it.
+
+Or install only the command:
+
+```bash
+# isolated install from GitHub
 pipx install git+https://github.com/musicmark/warren
 # or
 uv tool install git+https://github.com/musicmark/warren
@@ -117,7 +128,9 @@ wrn completion powershell | Out-String | Invoke-Expression   # add to your $PROF
 
 ### The Claude Code skill (recommended)
 
-`skill/SKILL.md` teaches Claude Code when and how to use Warren. Copy it into your skills folder:
+`scripts/install.py` already did this. After any other install, copy `skill/SKILL.md`, which teaches Claude Code when and
+how to use Warren, into your skills folder (for Antigravity: `skill/antigravity/SKILL.md` into
+`~/.gemini/config/skills/warren/`):
 
 ```bash
 # macOS / Linux

@@ -2,5 +2,6 @@ include LICENSE README*.md CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_COND
 include helper.env.example
 recursive-include tests *.py
 recursive-include skill *.md
+recursive-include scripts *.py
 recursive-include docs *.md
 global-exclude __pycache__ *.py[cod]

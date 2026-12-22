@@ -82,10 +82,21 @@ debate #1 [agreed] (done) v1 출시  — by claude
 
 ## 설치
 
-Warren은 런타임 의존성이 없습니다. 하나를 고르세요.
+Warren은 런타임 의존성이 없습니다. 가장 빠른 방법은 `wrn` 명령과 함께, 컴퓨터에 있는 Claude Code와 Antigravity의
+스킬까지 설치합니다.
 
 ```bash
-# GitHub에서 격리 설치 (추천)
+git clone https://github.com/musicmark/warren
+cd warren
+python scripts/install.py              # 에이전트 훅까지 설치하려면 --hooks 추가
+```
+
+업그레이드는 `git pull` 후 다시 실행하면 되고, `python scripts/install.py --uninstall`로 제거합니다.
+
+명령만 설치하려면 하나를 고르세요.
+
+```bash
+# GitHub에서 격리 설치
 pipx install git+https://github.com/musicmark/warren
 # 또는
 uv tool install git+https://github.com/musicmark/warren
@@ -117,7 +128,9 @@ wrn completion powershell | Out-String | Invoke-Expression   # $PROFILE에 추�
 
 ### Claude Code 스킬 (추천)
 
-`skill/SKILL.md`는 Claude Code에게 Warren을 언제, 어떻게 쓰는지 알려 줍니다. 스킬 폴더에 복사하세요.
+`scripts/install.py`로 설치했다면 이미 되어 있습니다. 다른 방법으로 설치했다면 Claude Code에게 Warren을 언제, 어떻게
+쓰는지 알려 주는 `skill/SKILL.md`를 스킬 폴더에 복사하세요. (Antigravity는 `skill/antigravity/SKILL.md`를
+`~/.gemini/config/skills/warren/`에 복사합니다.)
 
 ```bash
 # macOS / Linux

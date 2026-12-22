@@ -21,6 +21,7 @@ A smaller Warren: less to read for every agent, and decisions that can neither h
 - **A vanished agent gives its work back.** When somebody wants its task or file and it stays silent, it is asked, then
   marked absent: its tasks reopen, its locks end, and new polls and debates no longer wait for it until it is active again.
 - `wrn inbox` works as `wrn check`.
+- `python scripts/install.py` installs `wrn` and the Claude Code / Antigravity skills in one step, and can uninstall them.
 - `wrn busy <minutes>` announces a long silent step.
 - `wrn help <topic>`. The first poll, debate, review or question an agent receives explains itself, once per session.
 - Extensions: a program `wrn-foo` on `PATH` runs as `wrn foo`.
