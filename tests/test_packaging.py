@@ -55,6 +55,13 @@ def test_changelog_mentions_current_version():
     assert f"## [{warren.__version__}]" in text
 
 
+def test_no_write_text_newline_argument():
+    """Path.write_text(newline=...) needs Python 3.10; Warren supports 3.9."""
+    for f in [*ROOT.glob("*.py"), *ROOT.glob("*/*.py")]:
+        bad = re.search(r"\.write_text\(.*, newline=", f.read_text(encoding="utf-8"))
+        assert not bad, f"{f.name}: {bad and bad.group(0)}"
+
+
 def test_long_non_ascii_lines_need_a_coding_line():
     """Python 3.9 on Windows reads scripts in 512-byte pieces and rejects a UTF-8 character cut in half,
     unless the file declares its encoding: `python warren.py` then fails with a SyntaxError."""

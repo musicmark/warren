@@ -15,7 +15,7 @@ CLI = 'import sys\n\n\ndef a():\n    return 1\n\n\ndef b():\n    return 2\n\n\nC
 
 @pytest.fixture()
 def team(tmp_path: Path) -> Path:
-    (tmp_path / "cli.py").write_text(CLI, encoding="utf-8", newline="\n")
+    (tmp_path / "cli.py").write_bytes(CLI.encode())
     wrn(tmp_path, "setup")
     for n in ("ann", "bob", "eve"):
         wrn(tmp_path, "join", n, "--kind", "claude", env={"CLAUDE_CODE_SESSION_ID": n})
@@ -34,7 +34,7 @@ def edit(proj: Path, who: str, old: str, new: str, path: str = "cli.py", *, land
     why = call(proj, who, "PreToolUse", "Edit", inp)
     if not why and land:
         f = proj / path
-        f.write_text(f.read_text(encoding="utf-8").replace(old, new, 1), encoding="utf-8", newline="\n")
+        f.write_bytes(f.read_text(encoding="utf-8").replace(old, new, 1).encode())
         call(proj, who, "PostToolUse", "Edit", inp)
     return why
 
@@ -43,7 +43,7 @@ def write(proj: Path, who: str, text: str, path: str = "cli.py") -> str:
     inp = {"file_path": path, "content": text}
     why = call(proj, who, "PreToolUse", "Write", inp)
     if not why:
-        (proj / path).write_text(text, encoding="utf-8", newline="\n")
+        (proj / path).write_bytes(text.encode())
         call(proj, who, "PostToolUse", "Write", inp)
     return why
 
