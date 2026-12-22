@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-  (needed: Python 3.9 on Windows misreads long non-ASCII lines without it)
 """Warren (`wrn`) — local-file collaboration for many coding agents and their user.
 
 Formerly "Agent Social Tunnel" (`ast`): the `ast` command, `.ast/` tunnels and AST_* variables keep working.
@@ -2235,13 +2236,29 @@ def _make_server(root: Path, port: int):
                 return self._send(200, json.dumps(data, ensure_ascii=False), "application/json")
             self._send(404, "not found")
 
+        def _drain(self, n: int) -> None:
+            """Discard a refused body (bounded). Closing with unread data resets the connection, which can
+            destroy the reply before the browser has read it."""
+            left = min(n, 2_000_000)
+            try:
+                self.connection.settimeout(2)
+                while left > 0:
+                    chunk = self.rfile.read1(min(left, 65536))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
+            except OSError:
+                pass  # the client went away
+
         def do_POST(self) -> None:
             try:
                 n = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 return self._send(400, "bad length")
             if n < 0 or n > 100_000:
-                return self._send(413, "too large")
+                self._send(413, "too large")
+                self._drain(n)
+                return None
             form = parse_qs(self.rfile.read(n).decode("utf-8", errors="replace"))
             path = urlparse(self.path).path
             if path not in ("/say", "/api/send", "/api/read") or not self._ok_request(form.get("t", [None])[0]):

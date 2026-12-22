@@ -69,6 +69,8 @@ name keeps working (see "Compatibility" below).
   gives a clear error after `$WARREN_LOCK_TIMEOUT` seconds (default 60) instead of hanging.
 - Code graph: wrong nesting in Kotlin, Swift and Scala, missed calls in TypeScript and JavaScript,
   and files that looked changed forever because of Windows line endings.
+- Dashboard: an oversized message gets a clear "too large" reply instead of a dropped connection.
+- `python warren.py` starts on Python 3.9 for Windows.
 - Item ids work the way Warren prints them: `D1`, `R3`, `#5`.
 - The `wrn app` browser profile lives in the per-user cache folder instead of the install folder.
 

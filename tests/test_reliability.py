@@ -255,9 +255,13 @@ def test_long_windows_path(tmp_path: Path) -> None:
         deep.mkdir(parents=True)
     except OSError:
         pytest.skip("long paths are not enabled on this machine")
-    assert _run(deep, "setup").returncode == 0
-    assert _run(deep, "join", "a1").returncode == 0
-    r = _run(deep, "send", "--from", "a1", "--to", "user", "--body", "deep")
+    # Windows never allows a working directory this long, so reach the tunnel from a short one.
+    r = _run(tmp_path, "setup", str(deep))
+    assert r.returncode == 0, r.stderr
+    tunnel = ("--dir", str(deep / ".warren"))
+    r = _run(tmp_path, *tunnel, "join", "a1")
+    assert r.returncode == 0, r.stderr
+    r = _run(tmp_path, *tunnel, "send", "--from", "a1", "--to", "user", "--body", "deep")
     assert r.returncode == 0, r.stderr
 
 

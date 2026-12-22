@@ -53,3 +53,12 @@ def test_changelog_mentions_current_version():
     import warren
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     assert f"## [{warren.__version__}]" in text
+
+
+def test_long_non_ascii_lines_need_a_coding_line():
+    """Python 3.9 on Windows reads scripts in 512-byte pieces and rejects a UTF-8 character cut in half,
+    unless the file declares its encoding: `python warren.py` then fails with a SyntaxError."""
+    for path in ROOT.glob("*.py"):
+        lines = path.read_bytes().split(b"\n")
+        if any(len(line) > 500 and not line.isascii() for line in lines):
+            assert any(re.match(rb"#.*coding[:=]\s*utf-8", line) for line in lines[:2]), path.name
