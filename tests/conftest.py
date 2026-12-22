@@ -1,6 +1,6 @@
 """Test isolation for Warren.
 
-Every test gets a scrubbed environment: no WARREN_/AST_ settings, no agent session ids, no API keys, a private
+Every test gets a scrubbed environment: no WARREN_ settings, no agent session ids, no API keys, a private
 HOME (so `~/.claude/settings.json` and friends are never touched) and no user/system git config. Child processes
 inherit the same environment, so in-process and subprocess runs behave alike. Nothing here is shared between
 tests, which keeps the suite safe for `pytest -n auto` (pytest-xdist).
@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from wrnlib import wrn  # noqa: E402
 
 # Variables a developer's or CI's shell may carry that change what wrn does.
-_DROP_PREFIXES = ("WARREN_", "AST_", "CLAUDE", "ANTIGRAVITY", "GEMINI_", "CODEX_", "CURSOR_", "COPILOT_", "KIRO_",
+_DROP_PREFIXES = ("WARREN_", "CLAUDE", "ANTIGRAVITY", "GEMINI_", "CODEX_", "CURSOR_", "COPILOT_", "KIRO_",
                   "WINDSURF_", "OPENCODE_", "FACTORY_", "DEVIN_", "NVIDIA_", "ANTHROPIC_", "OPENAI_", "GIT_",
                   "NO_COLOR", "FORCE_COLOR")
 

@@ -25,7 +25,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "warren.py"
-LEGACY_SCRIPT = ROOT / "agent_social_tunnel.py"
 
 FORCE_SUBPROCESS = os.environ.get("WARREN_TEST_SUBPROCESS") == "1"
 _SUBPROCESS_ONLY = {"serve", "app", "mcp", "helper"}

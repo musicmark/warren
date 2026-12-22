@@ -44,7 +44,7 @@ WALK_LIMIT = 20000
 IDLE_EXIT_SEC = 60.0
 SWEEP_SEC = 20.0  # how often the watcher looks for agents that hold up a debate or poll
 PLUGIN_MARK = "Warren activity plugin"
-IGNORE_DIRS = {".git", ".warren", ".ast", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
+IGNORE_DIRS = {".git", ".warren", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
                ".next", ".cache", "target", ".idea", ".vs", ".gradle", ".mypy_cache", ".pytest_cache", ".tox"}
 
 # ── agents we can hook ────────────────────────────────────────────────────────
@@ -58,44 +58,22 @@ def _appdata(*parts: str) -> str:
     return str(Path(base, *parts)) if base else str(Path("~/.config", *parts))
 
 
+# Agents Warren supports itself. warren_hooks.py adds the others when it is present.
 SPEC: dict[str, dict] = {
     "claude":   {"label": "Claude Code", "style": "claude", "path": "~/.claude/settings.json", "key": "hooks",
                  "events": _CLAUDE_EVENTS, "matcher": "*", "timeout": 10, "deny": "hso", "cli": ("claude",)},
     "codex":    {"label": "Codex", "style": "claude", "path": "~/.codex/hooks.json", "key": "hooks",
                  "events": _CLAUDE_EVENTS, "matcher": "*", "deny": "hso", "cli": ("codex",),
                  "note": "act.note_codex"},  # a message key (see MESSAGES)
-    "droid":    {"label": "Factory Droid", "style": "claude", "path": "~/.factory/hooks.json", "key": None,
-                 "events": _CLAUDE_EVENTS, "matcher": "*", "deny": "hso", "cli": ("droid",)},
-    "qwen":     {"label": "Qwen Code", "style": "claude", "path": "~/.qwen/settings.json", "key": "hooks",
-                 "events": _CLAUDE_EVENTS, "matcher": "*", "deny": "hso", "cli": ("qwen",)},
-    "auggie":   {"label": "Augment Auggie", "style": "claude", "path": "~/.augment/settings.json", "key": "hooks",
-                 "events": _CLAUDE_EVENTS, "matcher": ".*", "timeout": 10000, "deny": "hso", "cli": ("auggie",)},
     "gemini":   {"label": "Gemini CLI", "style": "claude", "path": "~/.gemini/settings.json", "key": "hooks",
                  "events": {"pre": "BeforeTool", "post": "AfterTool"}, "matcher": "*", "timeout": 10000,
                  "deny": "decision", "cli": ("gemini",)},
-    "devin":    {"label": "Devin (Windsurf successor)", "style": "claude", "path": _appdata("devin", "config.json"), "key": "hooks",
-                 "events": _CLAUDE_EVENTS, "matcher": "", "deny": "block", "cli": ("devin",)},
     "agy":      {"label": "Antigravity", "style": "agy", "path": "~/.gemini/config/hooks.json",
                  "events": _CLAUDE_EVENTS, "matcher": "*", "timeout": 10, "deny": "decision", "cli": ("agy",)},
-    "copilot":  {"label": "GitHub Copilot CLI", "style": "copilot", "path": "~/.copilot/hooks/warren.json",
-                 "events": {"pre": "preToolUse", "post": "postToolUse"}, "deny": "copilot", "cli": ("copilot",)},
-    "cursor":   {"label": "Cursor", "style": "cursor", "path": "~/.cursor/hooks.json",
-                 "events": {"pre": "preToolUse", "post": "postToolUse", "edit": "afterFileEdit"}, "deny": "cursor",
-                 "cli": ("cursor-agent", "cursor")},
-    "kiro":     {"label": "Kiro CLI", "style": "kiro", "path": "~/.kiro/hooks/warren.json",
-                 "events": _CLAUDE_EVENTS, "deny": "exit2", "cli": ("kiro-cli", "kiro")},
-    "windsurf": {"label": "Windsurf (legacy Cascade)", "style": "windsurf", "path": "~/.codeium/windsurf/hooks.json",
-                 "events": {"pre_run_command": "pre", "post_run_command": "post", "pre_write_code": "pre",
-                            "post_write_code": "post"}, "deny": "exit2", "cli": ("windsurf",)},
-    "opencode": {"label": "OpenCode", "style": "plugin", "path": "~/.config/opencode/plugins/warren.js",
-                 "template": "opencode", "deny": "decision", "cli": ("opencode",)},
-    "kilo":     {"label": "Kilo Code", "style": "plugin", "path": "~/.config/kilo/plugin/warren.js",
-                 "template": "kilo", "deny": "decision", "cli": ("kilo", "kilocode")},
-    "pi":       {"label": "Pi", "style": "plugin", "path": "~/.pi/agent/extensions/warren.ts",
-                 "template": "pi", "deny": "decision", "cli": ("pi",)},
-    "amp":      {"label": "Amp", "style": "plugin", "path": "~/.config/amp/plugins/warren.ts",
-                 "template": "amp", "deny": "decision", "cli": ("amp",)},
 }
+
+CORE_KINDS = tuple(SPEC)
+INSTALLERS: dict = {}  # style → installer, filled by warren_hooks.py
 
 ALIASES = {"claude-code": "claude", "claudecode": "claude", "antigravity": "agy", "gemini-cli": "gemini",
            "copilot-cli": "copilot", "github-copilot": "copilot", "gh-copilot": "copilot", "cursor-agent": "cursor",
@@ -129,6 +107,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "act.hint_shell": "[wrn] {why}. To record commands, run them through `wrn shell` (commands on standard input).",
         "act.list_head": "{kind:<9} {inst:<9} {cli:<4} location",
         "act.list_installed": "installed",
+        "act.community": "best effort",
         "act.yes": "yes",
         "act.cli_found": "yes",
         "act.list_nohooks": "no hooks (stage 0: file watch + wrn shell): ",
@@ -160,6 +139,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "act.hint_shell": "[wrn] {why}. 명령 기록이 필요하면 `wrn shell`로 실행하세요(표준 입력으로 명령 전달).",
         "act.list_head": "{kind:<9} {inst:<4} {cli:<4} 위치",
         "act.list_installed": "설치",
+        "act.community": "보장 안 함",
         "act.yes": "예",
         "act.cli_found": "있음",
         "act.list_nohooks": "훅 없음(0단계: 파일 감시 + wrn shell): ",
@@ -698,9 +678,9 @@ def _load_obj(path: Path, key: str | None = None) -> dict:
     try:
         s = json.loads(path.read_text(encoding="utf-8-sig") or "{}")
     except (OSError, ValueError) as e:
-        raise W.AstError(f"{path}: not valid JSON ({e}); left untouched — fix or move it, then retry")
+        raise W.WarrenError(f"{path}: not valid JSON ({e}); left untouched — fix or move it, then retry")
     if not isinstance(s, dict) or (key is not None and not isinstance(s.get(key, {}), dict)):
-        raise W.AstError(f"{path}: unexpected layout (expected a JSON object{' with an object ' + repr(key) if key else ''}); "
+        raise W.WarrenError(f"{path}: unexpected layout (expected a JSON object{' with an object ' + repr(key) if key else ''}); "
                          "left untouched")
     return s
 
@@ -769,176 +749,19 @@ def _install_agy(path: Path, remove: bool) -> list[str]:
     return list(spec["events"].values())
 
 
-def _install_whole_file(kind: str, path: Path, remove: bool) -> list[str]:
-    if remove:
-        if path.exists() and f"--kind {kind}" in path.read_text(encoding="utf-8", errors="replace"):  # only our own file
-            path.unlink()
-            return [path.name]
-        return []
-    if kind == "copilot":
-        obj = {"version": 1, "hooks": {ev: [{"type": "command", "bash": hook_command(kind, ph, "sh"),
-                                             "powershell": hook_command(kind, ph, "ps"), "timeoutSec": 10}]
-                                       for ph, ev in SPEC[kind]["events"].items()}}
-    else:  # kiro
-        obj = {"version": "v1", "hooks": [{"name": f"warren-{ph}", "trigger": ev,
-                                           "action": {"type": "command", "command": hook_command(kind, ph)}}
-                                          for ph, ev in SPEC[kind]["events"].items()]}
-    old = W._read_json(path, None)
-    if old == obj:
-        return []
-    _save(path, obj)
-    return list(SPEC[kind]["events"].values())
-
-
-def _install_event_lists(kind: str, path: Path, remove: bool) -> list[str]:
-    """Cursor ({"version":1,"hooks":{ev:[{command}]}}) and old Windsurf ({"hooks":{ev:[{command,powershell}]}})."""
-    s = _load_obj(path, "hooks")
-    if kind == "cursor":
-        s.setdefault("version", 1)
-    hooks = s.setdefault("hooks", {})
-    changed = []
-    items = SPEC[kind]["events"].items()
-    pairs = [(ev, "post" if ph == "edit" else ph) for ph, ev in items] if kind == "cursor" else [(ev, ph) for ev, ph in items]
-    flavor = "ps" if kind == "cursor" else "sh"
-    for ev, ph in pairs:
-        lst = hooks.get(ev, [])
-        mine = [h for h in lst if _ours(h.get("command"))]
-        if remove:
-            if mine:
-                hooks[ev] = [h for h in lst if h not in mine]
-                if not hooks[ev]:
-                    hooks.pop(ev)
-                changed.append(ev)
-            continue
-        if mine:
-            continue
-        h = {"command": hook_command(kind, ph, flavor)}
-        if kind == "windsurf":
-            h["show_output"] = False
-            if os.name == "nt":
-                h["powershell"] = hook_command(kind, ph, "ps")
-        hooks.setdefault(ev, []).append(h)
-        changed.append(ev)
-    if changed:
-        _save(path, s)
-    return changed
-
-
-_JS_CORE = r"""// __MARK__ (generated by `wrn hook-install --kind __KIND__`; remove with `wrn hook-install --kind __KIND__ --remove`).
-// Sends each tool call to Warren and blocks it only when Warren answers deny (for example: a file another agent locked).
-import { spawnSync } from "node:child_process";
-const WARREN = __ARGV__;
-const KIND = "__KIND__";
-function warren(event, payload) {
-  try {
-    const r = spawnSync(WARREN[0], [...WARREN.slice(1), "hook", "--kind", KIND, "--event", event],
-      { input: JSON.stringify(payload), encoding: "utf8", timeout: 3000, windowsHide: true });
-    const out = String(r.stdout || "").trim();
-    if (!out) return null;
-    const j = JSON.parse(out);
-    return j && j.decision === "deny" ? String(j.reason || "blocked by Warren") : null;
-  } catch (e) {
-    return null;
-  }
-}
-"""
-
-_TEMPLATES = {
-    "opencode": _JS_CORE + r"""
-export const WarrenPlugin = async ({ directory }) => ({
-  "tool.execute.before": async (input, output) => {
-    const reason = warren("pre", { tool_name: input.tool, tool_input: output && output.args, session_id: input.sessionID, cwd: directory });
-    if (reason) throw new Error(reason);
-  },
-  "tool.execute.after": async (input, output) => {
-    warren("post", { tool_name: input.tool, tool_input: input.args, session_id: input.sessionID, cwd: directory });
-  },
-});
-""",
-    "kilo": _JS_CORE + r"""
-const plugin = async ({ directory }) => ({
-  "tool.execute.before": async (input, output) => {
-    const reason = warren("pre", { tool_name: input.tool, tool_input: output && output.args, session_id: input.sessionID, cwd: directory });
-    if (reason) throw new Error(reason);
-  },
-  "tool.execute.after": async (input, output) => {
-    warren("post", { tool_name: input.tool, tool_input: input.args, session_id: input.sessionID, cwd: directory });
-  },
-});
-export default { id: "warren", server: plugin };
-""",
-    "pi": _JS_CORE + r"""
-function sid(ctx) {
-  try { return ctx.sessionManager.getSessionId(); } catch (e) { return undefined; }
-}
-export default function (pi) {
-  pi.on("tool_call", async (event, ctx) => {
-    const reason = warren("pre", { tool_name: event.toolName, tool_input: event.input, tool_use_id: event.toolCallId,
-      session_id: sid(ctx), cwd: ctx && ctx.cwd });
-    if (reason) return { block: true, reason };
-  });
-  pi.on("tool_result", async (event, ctx) => {
-    warren("post", { tool_name: event.toolName, tool_input: event.input, tool_use_id: event.toolCallId,
-      tool_response: { isError: !!event.isError }, session_id: sid(ctx), cwd: ctx && ctx.cwd });
-  });
-}
-""",
-    "amp": _JS_CORE + r"""
-export default function (amp) {
-  amp.on("tool.call", async (event) => {
-    const reason = warren("pre", { tool_name: event.tool, tool_input: event.input, tool_use_id: event.toolUseID,
-      session_id: event.thread && event.thread.id, cwd: process.cwd() });
-    if (reason) return { action: "reject-and-continue", message: reason };
-  });
-  amp.on("tool.result", async (event) => {
-    warren("post", { tool_name: event.tool, tool_input: event.input, tool_use_id: event.toolUseID,
-      tool_response: { success: event.status === "done" }, session_id: event.thread && event.thread.id, cwd: process.cwd() });
-  });
-}
-""",
-}
-
-
-def plugin_source(kind: str) -> str:
-    argv = [x.replace("\\", "/") for x in _exe_argv()]
-    return (_TEMPLATES[SPEC[kind]["template"]].replace("__MARK__", PLUGIN_MARK).replace("__KIND__", kind)
-            .replace("__ARGV__", json.dumps(argv)))
-
-
-def _install_plugin(kind: str, path: Path, remove: bool) -> list[str]:
-    if remove:
-        if path.exists() and PLUGIN_MARK in path.read_text(encoding="utf-8", errors="replace"):
-            path.unlink()
-            return [path.name]
-        return []
-    src = plugin_source(kind)
-    if path.exists():
-        old = path.read_text(encoding="utf-8", errors="replace")
-        if old == src:
-            return []
-        if PLUGIN_MARK not in old:
-            raise W.AstError(f"{path} already exists and was not made by Warren; not overwriting it")
-    W._write_text(path, src)
-    return [path.name]
-
-
 def install(kind: str, override: Path | None = None, remove: bool = False) -> tuple[Path, list[str]]:
     kind = norm_kind(kind)
     if kind not in SPEC:
         why = _t(NO_HOOKS[kind]) if kind in NO_HOOKS else _t("act.no_converter", kind=kind)
-        raise W.AstError(_t("act.unsupported", why=why, kinds=", ".join(SPEC)))
+        raise W.WarrenError(_t("act.unsupported", why=why, kinds=", ".join(SPEC)))
     path = _target(kind, override)
     style = SPEC[kind]["style"]
     if style == "claude":
         changed = _install_claude_style(kind, path, remove)
     elif style == "agy":
         changed = _install_agy(path, remove)
-    elif style in ("copilot", "kiro"):
-        changed = _install_whole_file(kind, path, remove)
-    elif style in ("cursor", "windsurf"):
-        changed = _install_event_lists(kind, path, remove)
     else:
-        changed = _install_plugin(kind, path, remove)
+        changed = INSTALLERS[style](kind, path, remove)
     return path, changed
 
 
@@ -978,7 +801,7 @@ def cmd_hook_install(kind: str | None, override: Path | None, remove: bool, list
             cli = any(shutil.which(c) for c in spec["cli"])
             inst = _t("act.yes") if installed(k) else "-"
             print(f"{k:<9} {inst:<{len(_t('act.list_installed'))}} {_t('act.cli_found') if cli else '-':<4} "
-                  f"{Path(os.path.expanduser(spec['path']))}  ({spec['label']})")
+                  f"{Path(os.path.expanduser(spec['path']))}  ({spec['label']}{'' if k in CORE_KINDS else ', ' + _t('act.community')})")
         print(_t("act.list_nohooks") + ", ".join(NO_HOOKS))
         return 0
     kind = norm_kind(kind or "claude")
@@ -1289,7 +1112,7 @@ def cmd_watch(root: Path, action: str) -> int:
             print("[wrn] watch: already running")
             return 0
         if not spawn_watch(root):
-            raise W.AstError("could not start the watcher")
+            raise W.WarrenError("could not start the watcher")
         for _ in range(50):
             if watch_running(root):
                 break
@@ -1328,7 +1151,7 @@ def _pick_shell(name: str, file: Path | None) -> tuple[str, str]:
         return "cmd", os.environ.get("COMSPEC") or "cmd.exe"
     exe = shutil.which(name) or (f"/bin/{name}" if os.name != "nt" else None)
     if not exe:
-        raise W.AstError(f"shell not found: {name}")
+        raise W.WarrenError(f"shell not found: {name}")
     return name, exe
 
 
@@ -1372,11 +1195,11 @@ def cmd_shell(root: Path | None, me: str | None, shell: str, file: Path | None, 
         data = sys.stdin.buffer.read() if hasattr(sys.stdin, "buffer") else sys.stdin.read().encode("utf-8")
         text = _decode(data)
         if not text.strip():
-            raise W.AstError("no command on stdin (pipe it in: `wrn shell <<'EOF' ... EOF`, or use --file)")
+            raise W.WarrenError("no command on stdin (pipe it in: `wrn shell <<'EOF' ... EOF`, or use --file)")
         shown = text
     else:
         if not file.exists():
-            raise W.AstError(f"no such file: {file}")
+            raise W.WarrenError(f"no such file: {file}")
         text, shown = None, f"--file {file}"
     kind, exe = _pick_shell(shell, file)
     tmp = None
@@ -1429,7 +1252,7 @@ def cmd_shell(root: Path | None, me: str | None, shell: str, file: Path | None, 
     except OSError as e:
         if tmp:
             os.unlink(tmp)
-        raise W.AstError(f"could not run {kind}: {e}")
+        raise W.WarrenError(f"could not run {kind}: {e}")
     threads = [threading.Thread(target=pump, args=(p.stdout, sys.stdout), daemon=True),
                threading.Thread(target=pump, args=(p.stderr, sys.stderr), daemon=True)]
     for t in threads:
@@ -1521,3 +1344,11 @@ def status_lines(root: Path) -> list[str]:
 def api(root: Path, agent: str | None = None, n: int = 200) -> dict:
     recs = read(root, agent=agent, n=n)
     return {"records": recs, "text": "\n".join(fmt(r) for r in recs), "now": "\n".join(status_lines(root))}
+
+
+try:  # hooks for more agents: optional, the core works without this file
+    import warren_hooks
+except ImportError:
+    pass
+else:
+    warren_hooks.register(sys.modules[__name__])

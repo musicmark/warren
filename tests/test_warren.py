@@ -1,4 +1,4 @@
-"""Tests for Warren (wrn, formerly ast). Run: python -m pytest -q"""
+"""Tests for Warren (wrn). Run: python -m pytest -q"""
 from __future__ import annotations
 
 import json
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from wrnlib import FORCE_SUBPROCESS, LEGACY_SCRIPT, SCRIPT, box, clean_env, sibling, until, wrn
+from wrnlib import FORCE_SUBPROCESS, SCRIPT, box, clean_env, sibling, until, wrn
 
 
 def test_no_tunnel_and_unregistered_are_rejected(tmp_path: Path, proj: Path) -> None:
@@ -136,12 +136,8 @@ def test_progress_permanent_and_filtered(proj: Path) -> None:
     assert not box(proj, "gemini") or all(m["kind"] != "progress" for m in box(proj, "gemini"))
 
 
-def test_setup_imports_cgt_history_and_rule_personalises(tmp_path: Path) -> None:
-    (tmp_path / ".cgt" / "inbox").mkdir(parents=True)
-    (tmp_path / ".cgt" / "PROGRESS.md").write_text("old progress")
-    (tmp_path / ".cgt" / "inbox" / "transcript.md").write_text("old talk")
+def test_rule_personalises(tmp_path: Path) -> None:
     wrn(tmp_path, "setup")
-    assert (tmp_path / ".warren" / "PROGRESS.md").read_text(encoding="utf-8") == "old progress"
     r = wrn(tmp_path, "rule", "--for", "gemini-2")
     assert "wrn join gemini-2" in r.stdout and "<me>" not in r.stdout
 
@@ -307,12 +303,12 @@ def test_mcp_server_runs_commands(proj: Path) -> None:
     assert out[3]["result"]["isError"]
 
 
-def test_hook_install_idempotent_without_ast_in_path(tmp_path: Path) -> None:
+def test_hook_install_idempotent_without_wrn_in_path(tmp_path: Path) -> None:
     settings = tmp_path / "settings.json"
     settings.write_text(json.dumps({"theme": "auto"}), encoding="utf-8")
-    no_ast_env = {"PATH": "" if os.name == "nt" else "/usr/bin:/bin", "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    no_wrn_env = {"PATH": "" if os.name == "nt" else "/usr/bin:/bin", "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
     for _ in range(2):
-        r = wrn(tmp_path, "hook-install", "--settings", str(settings), env=no_ast_env)
+        r = wrn(tmp_path, "hook-install", "--settings", str(settings), env=no_wrn_env)
         assert r.returncode == 0
     s = json.loads(settings.read_text(encoding="utf-8"))
     assert all(len(s["hooks"][e]) == 1 for e in ("UserPromptSubmit", "PostToolUse", "Stop"))
@@ -360,7 +356,7 @@ def test_antigravity_session_and_user_impersonation_guard(proj: Path) -> None:
     assert wrn(proj, "send", "--to", "user", "--body", "help", env=agy).returncode == 0
     assert wrn(proj, "say", "impersonate", env=agy).returncode == 3
     assert wrn(proj, "send", "--from", "user", "--to", "claude", "--body", "spoof", env={"CLAUDE_CODE_SESSION_ID": "s1"}).returncode == 3
-    assert wrn(proj, "say", "spoof", env={"AST_AGENT": "codex"}).returncode == 3
+    assert wrn(proj, "say", "spoof", env={"WARREN_AGENT": "codex"}).returncode == 3
     wrn(proj, "debate", "open", "d", "--from", "claude", "--body", "prop")
     assert wrn(proj, "debate", "close", "1", "--from", "user", env=agy).returncode == 3
 
@@ -635,11 +631,11 @@ def test_graph_review_request_lists_impact(graph_repo: Path) -> None:
     assert "영향 범위" in body and "시그니처 변경" in body and "app.py" in body, body
 
 
-# ── compatibility with the pre-rename name (Agent Social Tunnel / ast) ───────
+# ── names ────────────────────────────────────────────────────────────────────
 
 def test_new_name_defaults(tmp_path: Path) -> None:
     assert wrn(tmp_path, "setup").returncode == 0
-    assert (tmp_path / ".warren" / ".lock").exists() and not (tmp_path / ".ast").exists()
+    assert (tmp_path / ".warren" / ".lock").exists()
     assert "Warren rules" in (tmp_path / ".warren" / "PROTOCOL.md").read_text(encoding="utf-8")
     assert wrn(tmp_path, "join", "claude").returncode == 0
     assert "[wrn]" in wrn(tmp_path, "send", "--from", "claude", "--to", "user", "--body", "x").stdout
@@ -647,23 +643,16 @@ def test_new_name_defaults(tmp_path: Path) -> None:
     assert wrn(tmp_path, "say", "spoof", env={"WARREN_AGENT": "claude"}).returncode == 3
 
 
-def test_legacy_tunnel_env_and_entry_point_still_work(tmp_path: Path) -> None:
+def test_old_ast_tunnel_is_not_used_but_the_move_is_explained(tmp_path: Path) -> None:
     assert wrn(tmp_path, "setup").returncode == 0
-    (tmp_path / ".warren").rename(tmp_path / ".ast")  # a tunnel made before the rename
-    sub = tmp_path / "pkg" / "deep"
-    sub.mkdir(parents=True)
-    r = subprocess.run([sys.executable, str(LEGACY_SCRIPT), "join", "claude", "--kind", "claude"], cwd=sub, capture_output=True,
-                       text=True, encoding="utf-8", env=clean_env(), check=False)
-    assert r.returncode == 0, r.stderr
-    assert (tmp_path / ".ast" / "agents" / "claude.json").exists()
-    assert wrn(sub, "join", "gemini").returncode == 0
-    assert wrn(sub, "send", "--to", "gemini", "--body", "legacy env", env={"AST_AGENT": "claude"}).returncode == 0
-    assert any(m["body"] == "legacy env" for m in json.loads("[" + ",".join(
-        p.read_text(encoding="utf-8") for p in sorted((tmp_path / ".ast" / "mail" / "gemini").glob("*.json"))) + "]"))
-    r = wrn(tmp_path, "setup", env={"WARREN_LANG": "en"})  # re-running setup keeps the old tunnel instead of starting a second one
-    assert r.returncode == 0 and "keeping the existing tunnel" in r.stdout and not (tmp_path / ".warren").exists()
-    assert wrn(tmp_path, "status", "--dir", str(tmp_path / ".ast")).returncode == 0
-    assert wrn(tmp_path, "graph", "index").returncode == 0 and (tmp_path / ".ast" / "graph.db").exists()
+    wrn(tmp_path, "join", "claude")
+    (tmp_path / ".warren").rename(tmp_path / ".ast")  # Agent Social Tunnel
+    for cmd in (("status",), ("setup",)):
+        r = wrn(tmp_path, *cmd)
+        assert r.returncode == 2 and "rename the folder .ast to .warren" in r.stderr, (cmd, r.stderr)
+    assert not (tmp_path / ".warren").exists()
+    (tmp_path / ".ast").rename(tmp_path / ".warren")
+    assert wrn(tmp_path, "setup").returncode == 0 and "claude" in wrn(tmp_path, "agents").stdout
 
 
 def test_hook_cmd_recognises_old_and_new_names() -> None:
@@ -676,22 +665,6 @@ def test_hook_cmd_recognises_old_and_new_names() -> None:
         assert mod._is_hook_cmd(cmd), cmd
     for cmd in ("wrn status", "/opt/fast/bin/fast hook", "/usr/bin/wrnx hook"):
         assert not mod._is_hook_cmd(cmd), cmd
-
-
-def test_worktree_reuses_pre_rename_branch(tmp_path: Path) -> None:
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    (tmp_path / "a.txt").write_text("a", encoding="utf-8")
-    subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qam", "a", "--allow-empty"], cwd=tmp_path, check=True)
-    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
-    subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "b"], cwd=tmp_path, check=True)
-    subprocess.run(["git", "branch", "ast/claude"], cwd=tmp_path, check=True)  # work from before the rename
-    assert wrn(tmp_path, "setup").returncode == 0
-    for name in ("claude", "gemini"):
-        assert wrn(tmp_path, "join", name).returncode == 0
-        r = wrn(tmp_path, "worktree", "add", "--for", name)
-        assert r.returncode == 0, r.stderr
-    assert "branch ast/claude" in wrn(tmp_path, "worktree", "list").stdout.replace("[", "branch ").replace("]", "")
-    assert "branch warren/gemini" in wrn(tmp_path, "worktree", "list").stdout.replace("[", "branch ").replace("]", "")
 
 
 # ── activity monitoring (warren_activity.py) ──────────────────────────────────
@@ -833,10 +806,7 @@ def test_watcher_attributes_changes(proj: Path) -> None:
 
 
 def test_hook_install_all_kinds_idempotent_and_removable(tmp_path: Path) -> None:
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("warren_act_mod", SCRIPT.parent / "warren_activity.py")
-    act = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(act)
+    act = sibling("warren_activity")
     for kind, s in act.SPEC.items():
         target = tmp_path / kind / Path(s["path"]).name
         target.parent.mkdir()
@@ -932,15 +902,12 @@ def test_app_page_text_tables_and_language(monkeypatch, tmp_path: Path) -> None:
     assert "</script><b>x" not in app.page(lang="en")
     # language resolution: env > config.json > Hangul PROTOCOL.md > en
     monkeypatch.setattr(app.W, "lang", None, raising=False)
-    for v in ("WARREN_LANG", "AST_LANG"):
-        monkeypatch.delenv(v, raising=False)
+    monkeypatch.delenv("WARREN_LANG", raising=False)
     assert app.ui_lang(tmp_path) == "en"
     (tmp_path / "PROTOCOL.md").write_text("# 규칙", encoding="utf-8")
     assert app.ui_lang(tmp_path) == "ko"
     (tmp_path / "config.json").write_text('{"lang": "en"}', encoding="utf-8")
     assert app.ui_lang(tmp_path) == "en"
-    monkeypatch.setenv("AST_LANG", "ko")
-    assert app.ui_lang(tmp_path) == "ko"
     monkeypatch.setenv("WARREN_LANG", "en")
     assert app.ui_lang(tmp_path) == "en"
 

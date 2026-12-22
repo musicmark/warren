@@ -95,11 +95,11 @@ def state(root: Path) -> dict:
 def send(root: Path, to: str, body: str) -> str:
     """The human user speaks: empty `to` = everyone (new floor round, like `wrn say`), else chosen agents."""
     if not body.strip():
-        raise W.AstError("empty message")
+        raise W.WarrenError("empty message")
     if not to.strip():
         rc, out = W._capture(W.cmd_say, root, body, allow_agent_env=True)
         if rc:
-            raise W.AstError(out.strip().removeprefix("[wrn] "))
+            raise W.WarrenError(out.strip().removeprefix("[wrn] "))
         return out.strip()
     names = W._recipients(root, W.USER, to)
     mid = W.deliver(root, W.USER, names, body, "user")
@@ -113,7 +113,7 @@ def mark_read(root: Path) -> int:
 # ── UI language ───────────────────────────────────────────────────────────────
 
 def ui_lang(root: Path | None = None) -> str:
-    """"en" or "ko". Uses warren's i18n `lang()` when present, else the same rules: $WARREN_LANG / $AST_LANG >
+    """"en" or "ko". Uses warren's i18n `lang()` when present, else the same rules: $WARREN_LANG >
     .warren/config.json "lang" > "ko" if the tunnel's PROTOCOL.md has Hangul > "en"."""
     fn = getattr(W, "lang", None)
     if callable(fn):
@@ -123,10 +123,9 @@ def ui_lang(root: Path | None = None) -> str:
                 return v
         except Exception:
             pass
-    for var in ("WARREN_LANG", "AST_LANG"):
-        v = (os.environ.get(var) or "").strip().lower()[:2]
-        if v in APP_TEXT:
-            return v
+    v = (os.environ.get("WARREN_LANG") or "").strip().lower()[:2]
+    if v in APP_TEXT:
+        return v
     if root is not None:
         try:
             v = str((json.loads((root / "config.json").read_text(encoding="utf-8")) or {}).get("lang") or "").lower()[:2]

@@ -36,7 +36,7 @@ def test_every_flat_module_is_packaged():
 
 def test_console_scripts_and_no_runtime_deps():
     data = _toml()
-    assert data["project"]["scripts"] == {"wrn": "warren:main", "ast": "warren:main"}
+    assert data["project"]["scripts"] == {"wrn": "warren:main"}
     assert data["project"].get("dependencies", []) == []
     assert data["project"]["requires-python"] == ">=3.9"
 

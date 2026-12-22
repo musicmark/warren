@@ -66,13 +66,12 @@ def test_korean_via_setup_flag_env_and_existing_protocol(tmp_path: Path, monkeyp
     r = wrn(old, "send", "--from", "x", "--to", "all", "--kind", "done", "--body", "x")
     assert "종료 합의는 토론으로" in r.stderr
     assert "End the session" in wrn(old, "send", "--from", "x", "--to", "all", "--kind", "done",
-                                                    "--body", "x", env={"AST_LANG": "en_US.UTF-8"}).stderr
+                                                    "--body", "x", env={"WARREN_LANG": "en_US.UTF-8"}).stderr
 
 
 def test_language_api_in_process(tmp_path: Path, monkeypatch) -> None:
     W = warren_module()
     monkeypatch.delenv("WARREN_LANG", raising=False)
-    monkeypatch.delenv("AST_LANG", raising=False)
     try:
         assert set(W.MESSAGES["en"]) == set(W.MESSAGES["ko"])  # every message exists in both languages
         assert W.set_lang(None) == "en" and W.t("debate.agree") == "agrees"

@@ -18,7 +18,7 @@ import pytest
 HERE = Path(__file__).resolve().parent.parent  # repo root (warren.py)
 SCRIPT = HERE / "warren.py"
 ENV = {
-    **{k: v for k, v in os.environ.items() if not k.startswith(("AST_", "WARREN_", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_"))},
+    **{k: v for k, v in os.environ.items() if not k.startswith(("WARREN_", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_"))},
     "PYTHONUTF8": "1",
     "WARREN_NO_WATCH": "1",
 }

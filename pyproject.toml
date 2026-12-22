@@ -43,7 +43,6 @@ Changelog = "https://github.com/musicmark/warren/blob/main/CHANGELOG.md"
 
 [project.scripts]
 wrn = "warren:main"
-ast = "warren:main"  # pre-rename name (Agent Social Tunnel); same program
 
 [tool.setuptools]
 # Flat single-file modules, so `python warren.py ...` keeps working straight from a checkout.
@@ -53,7 +52,7 @@ py-modules = [
     "warren_app",
     "warren_graph",
     "warren_helper",
-    "agent_social_tunnel",
+    "warren_hooks",
 ]
 include-package-data = false
 
@@ -64,4 +63,4 @@ version = { attr = "warren.__version__" }
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 addopts = "-ra"
-norecursedirs = [".git", ".warren", ".ast", "build", "dist", "*.egg-info", "worktrees", ".venv", "venv"]
+norecursedirs = [".git", ".warren", "build", "dist", "*.egg-info", "worktrees", ".venv", "venv"]

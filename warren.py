@@ -2,10 +2,9 @@
 # -*- coding: utf-8 -*-  (needed: Python 3.9 on Windows misreads long non-ASCII lines without it)
 """Warren (`wrn`) — local-file collaboration for many coding agents and their user.
 
-Formerly "Agent Social Tunnel" (`ast`): the `ast` command, `.ast/` tunnels and AST_* variables keep working.
 
 Agents (Claude Code, Antigravity/Gemini, anything with a shell) never run each other's CLIs.
-Everything lives in a `.warren/` folder (or a pre-rename `.ast/`) found upward from cwd (like `.git/`), or --dir / $WARREN_DIR:
+Everything lives in a `.warren/` folder found upward from cwd (like `.git/`), or --dir / $WARREN_DIR:
 
   agents/<name>.json      registry (join / leave, last_seen, stale, session, worktree)
   mail/<name>/<id>.json   per-agent mailbox + .cursor read pointer + .waiting (pid of a live `wait`)
@@ -123,7 +122,7 @@ if __name__ == "__main__":  # siblings that `import warren` share this module (a
 UTC = timezone.utc
 
 TUNNEL = ".warren"
-LEGACY_TUNNELS = (".ast",)  # tunnels made before the rename keep working
+OLD_TUNNEL = ".ast"  # Agent Social Tunnel, before 0.2: not used any more, only recognised to say how to move it
 USER = "user"  # reserved name for the human
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 NAME_RULE = "names are 1-32 characters of a-z 0-9 _ - starting with a letter or digit (uppercase is lowercased)"
@@ -198,7 +197,7 @@ def _stock_rules(text: str) -> bool:
 
 
 # ── language (i18n) ───────────────────────────────────────────────────────────
-# English is the default; Korean is first-class. Resolution order: $WARREN_LANG (legacy $AST_LANG)
+# English is the default; Korean is first-class. Resolution order: $WARREN_LANG
 # > .warren/config.json "lang" > "ko" when the tunnel's PROTOCOL.md is Korean (tunnels made before i18n) > "en".
 # Sibling modules register their own strings with `add_messages({"en": {"graph.x": ..}, "ko": {...}})`.
 LANGS = ("en", "ko")
@@ -213,7 +212,7 @@ def _norm_lang(value: object) -> str | None:
 
 
 def _detect_lang(root: Path | None) -> str:
-    env = _norm_lang(os.environ.get("WARREN_LANG") or os.environ.get("AST_LANG"))
+    env = _norm_lang(os.environ.get("WARREN_LANG"))
     if env:
         return env
     if root is not None:
@@ -272,8 +271,6 @@ add_messages({
                            "They are kept as a record for later feedback, reviews and retrospectives.\n\n",
         "decisions.header": "# Decisions (agreed, accepted and settled decisions)\n\n",
         "decisions.by": "settled by",
-        "setup.legacy": "[wrn] keeping the existing tunnel {root} (made before the rename; it works as before)",
-        "setup.imported": "[wrn] imported {src}",
         "setup.ready": "[wrn] tunnel ready at {root} (language: {lang}; change with `wrn setup --lang en|ko`)\n"
                        "[wrn] next, in each agent: `wrn join <name> --kind <claude|gemini|...> --role ...` then `wrn rule --for <name>`\n"
                        "[wrn] you: `wrn say \"...\"`, `wrn log -f`, `wrn status`, `wrn serve` (web dashboard)",
@@ -387,8 +384,6 @@ add_messages({
                            "> 이 파일의 보고는 메시지와 별도이며 **응답하지 않습니다**. 추후 피드백·리뷰·회고 근거로 보존됩니다.\n\n",
         "decisions.header": "# Decisions (합의·채택·확정된 결정 기록)\n\n",
         "decisions.by": "확정",
-        "setup.legacy": "[wrn] 이름 변경 전에 만든 기존 터널 {root}를 그대로 씁니다 (전과 같이 동작)",
-        "setup.imported": "[wrn] 가져옴: {src}",
         "setup.ready": "[wrn] 터널 준비 완료: {root} (언어: {lang}, 바꾸려면 `wrn setup --lang en|ko`)\n"
                        "[wrn] 다음으로 각 에이전트에서: `wrn join <이름> --kind <claude|gemini|...> --role ...` 후 `wrn rule --for <이름>`\n"
                        "[wrn] 사용자: `wrn say \"...\"`, `wrn log -f`, `wrn status`, `wrn serve` (웹 대시보드)",
@@ -498,11 +493,10 @@ add_messages({
 
 
 def _env(name: str) -> str | None:
-    """WARREN_<name>, falling back to the pre-rename AST_<name>."""
-    return os.environ.get(f"WARREN_{name}") or os.environ.get(f"AST_{name}")
+    return os.environ.get(f"WARREN_{name}")
 
 
-class AstError(Exception):
+class WarrenError(Exception):
     def __init__(self, msg: str, code: int = EXIT_USAGE, hint: str | None = None) -> None:
         super().__init__(msg)
         self.code = code
@@ -634,7 +628,7 @@ def _locked(root: Path):
                 break
             except (BlockingIOError, PermissionError):  # PermissionError: some platforms report EACCES
                 if time.monotonic() >= deadline:
-                    raise AstError(f"tunnel is busy: could not lock {root / '.lock'} within {timeout:g}s "
+                    raise WarrenError(f"tunnel is busy: could not lock {root / '.lock'} within {timeout:g}s "
                                    "(another wrn process is stuck holding it?)", EXIT_CONFLICT)
                 time.sleep(delay)
                 delay = min(delay * 2, 0.02)
@@ -659,7 +653,7 @@ def _item(root: Path, kind: str, iid: int, label: str) -> tuple[Path, dict]:
     p = root / kind / f"{iid}.json"
     obj = _read_json(p)
     if obj is None:
-        raise AstError(f"no {label} #{iid}")
+        raise WarrenError(f"no {label} #{iid}")
     return p, obj
 
 
@@ -699,12 +693,12 @@ def _is_agent_env() -> bool:
 
 def _guard_user_action(allow_agent_env: bool = False) -> None:
     if not allow_agent_env and _is_agent_env():
-        raise AstError("agents cannot act as 'user' (only the human user may run this)", EXIT_CONFLICT)
+        raise WarrenError("agents cannot act as 'user' (only the human user may run this)", EXIT_CONFLICT)
 
 
 def _require(root: Path, name: str | None, *, as_actor: bool = True) -> str:
     if not name:
-        raise AstError("who are you? no agent name given",
+        raise WarrenError("who are you? no agent name given",
                        hint="pass --from/--for <name>, set WARREN_AGENT, or `wrn join <name>` from this session first")
     name = name.strip().lower()
     if name == USER:
@@ -712,11 +706,11 @@ def _require(root: Path, name: str | None, *, as_actor: bool = True) -> str:
             _guard_user_action()
         return name
     if not NAME_RE.match(name):
-        raise AstError(f"invalid agent name {name!r}", hint=NAME_RULE)
+        raise WarrenError(f"invalid agent name {name!r}", hint=NAME_RULE)
     if not (root / "agents" / f"{name}.json").exists():
         known = list(_agents(root))
         close = _did_you_mean(name, known)
-        raise AstError(f"{name} is not registered here",
+        raise WarrenError(f"{name} is not registered here",
                        hint=f"did you mean {close!r}?" if close else f"run `wrn join {name}` (registered: {', '.join(known) or '-'})")
     return name
 
@@ -766,14 +760,14 @@ def _touch(root: Path, name: str | None, *, active: bool = True) -> None:
 
 def cmd_join(root: Path, name: str, kind: str, role: str) -> int:
     if name == USER or not NAME_RE.match(name or ""):
-        raise AstError(f"invalid agent name {name!r}", hint=NAME_RULE + ", and not 'user'")
+        raise WarrenError(f"invalid agent name {name!r}", hint=NAME_RULE + ", and not 'user'")
     session = _current_session_id()
     p = root / "agents" / f"{name}.json"
     with _locked(root):
         a = _read_json(p)
         rejoin = a is not None
         if a and session and a.get("session") not in (None, session) and not a.get("stale"):
-            raise AstError(f"{name} is taken by another live session; pick another name (e.g. {name}-2)", EXIT_CONFLICT)
+            raise WarrenError(f"{name} is taken by another live session; pick another name (e.g. {name}-2)", EXIT_CONFLICT)
         a = a or {"name": name, "joined_at": now_iso()}
         a.update(kind=kind or a.get("kind", "agent"), role=role or a.get("role", ""), last_seen=now_iso())
         a.pop("stale", None)
@@ -820,7 +814,7 @@ def cmd_leave(root: Path, me: str) -> int:
         blocking = [d for d in _items(root, "debates") if d["status"] == "open" and me in d["participants"]]
         if blocking:
             ids = ", ".join(f"#{d['id']} {d['title']}" for d in blocking)
-            raise AstError(f"open debate needs you until consensus: {ids}. agree/object, then `wrn wait`.", EXIT_CONFLICT)
+            raise WarrenError(f"open debate needs you until consensus: {ids}. agree/object, then `wrn wait`.", EXIT_CONFLICT)
         _release_agent(root, me, "leave")
         _set_absent(root, me)
         (root / "agents" / f"{me}.json").unlink()
@@ -839,7 +833,7 @@ def _is_helper(root: Path, name: str | None) -> bool:
 
 def _forbid_helper(root: Path, me: str | None, action: str) -> None:
     if _is_helper(root, me):
-        raise AstError(
+        raise WarrenError(
             f"helper agent '{me}' is restricted to read-only assistance and cannot run `{action}`",
             EXIT_CONFLICT,
         )
@@ -1023,13 +1017,13 @@ def _recipients(root: Path, sender: str, to: str) -> list[str]:
             key = t[1:].lower()
             hit = [n for n, a in agents.items() if a.get("kind", "").lower() == key or key in a.get("role", "").lower()]
             if not hit:
-                raise AstError(f"no agent with kind or role matching {t}")
+                raise WarrenError(f"no agent with kind or role matching {t}")
             names += hit
         else:
             names.append(_require(root, t, as_actor=False))
     names = [n for n in dict.fromkeys(names) if n != sender]
     if not names:
-        raise AstError("no recipients (nobody else registered?)")
+        raise WarrenError("no recipients (nobody else registered?)")
     return names
 
 
@@ -1143,7 +1137,7 @@ def cmd_check(root: Path, me: str) -> int:
 def cmd_send(root: Path, me: str, to: str, body: str, kind: str, ref: str | None) -> int:
     _require(root, me)
     if kind == "done":
-        raise AstError(_t("send.done_needs_debate"))
+        raise WarrenError(_t("send.done_needs_debate"))
     names = _recipients(root, me, to)
     mid = deliver(root, me, names, body, kind, ref)
     _touch(root, me)
@@ -1154,7 +1148,7 @@ def cmd_send(root: Path, me: str, to: str, body: str, kind: str, ref: str | None
 def cmd_wait(root: Path, me: str, timeout: float, poll: float, watch: str | None, hb: float, nowait: bool = False) -> int:
     _require(root, me)
     if hb and not watch:
-        raise AstError("--rule2/--heartbeat-sec needs --watch <name> (who you are waiting on)")
+        raise WarrenError("--rule2/--heartbeat-sec needs --watch <name> (who you are waiting on)")
     if watch:
         _require(root, watch, as_actor=False)
     _touch(root, me, active=False)
@@ -1191,7 +1185,7 @@ def cmd_wait(root: Path, me: str, timeout: float, poll: float, watch: str | None
                     _touch(root, me, active=False)
                     _reap(root)
                     _sweep(root)
-                except AstError as e:  # e.g. tunnel busy: housekeeping must not end the wait
+                except WarrenError as e:  # e.g. tunnel busy: housekeeping must not end the wait
                     sys.stderr.write(f"[wrn] {e}\n")
             if watch and watch != USER and not (root / "agents" / f"{watch}.json").exists():
                 sys.stderr.write(f"[wrn] watched agent {watch} left; stop (exit {EXIT_PEER_UNRESPONSIVE})\n")
@@ -1218,7 +1212,7 @@ def cmd_say(root: Path, body: str, *, allow_agent_env: bool = False) -> int:
     _guard_user_action(allow_agent_env)
     agents = [n for n, a in _agents(root).items() if not a.get("stale")]
     if not agents:
-        raise AstError("no active agents registered yet")
+        raise WarrenError("no active agents registered yet")
     with _locked(root):  # new round: empty speaking queue before anyone can request
         _write_json(root / "floor.json", {"round": now_iso(), "queue": []})
     mid = deliver(root, USER, agents, body, "user")
@@ -1244,7 +1238,7 @@ def cmd_floor(root: Path, action: str, me: str | None, timeout: float, poll: flo
         print(f"[wrn] speaking queue {action}: after `wrn say` agents answer " + ("one at a time" if action == "on" else "right away"))
         return 0
     if action == "request" and not _config(root).get("floor"):
-        raise AstError("the speaking queue is off: just answer with `wrn send`", hint="the user turns it on with `wrn floor on`")
+        raise WarrenError("the speaking queue is off: just answer with `wrn send`", hint="the user turns it on with `wrn floor on`")
     _require(root, me)
     _touch(root, me)
     with _locked(root):
@@ -1386,17 +1380,17 @@ def cmd_task(root: Path, a: argparse.Namespace) -> int:
         if a.assign:
             _require(root, a.assign, as_actor=False)
             if _is_helper(root, a.assign):
-                raise AstError(f"cannot assign task to read-only helper agent '{a.assign}'", EXIT_CONFLICT)
+                raise WarrenError(f"cannot assign task to read-only helper agent '{a.assign}'", EXIT_CONFLICT)
         try:
             after = [int(x.strip().lstrip("#")) for x in (a.after or "").split(",") if x.strip()]
         except ValueError:
-            raise AstError(f"invalid task id in --after: {a.after!r}")
+            raise WarrenError(f"invalid task id in --after: {a.after!r}")
         body = _body(a, required=False).rstrip()
         with _locked(root):
             existing = {t["id"]: t for t in _items(root, "tasks")}
             missing = [x for x in after if x not in existing]
             if missing:
-                raise AstError(f"no such prerequisite task: {missing}")
+                raise WarrenError(f"no such prerequisite task: {missing}")
             tid = _next_id(root / "tasks")
             waiting = any(existing[x]["status"] != "done" for x in after)
             status = "waiting" if waiting else ("claimed" if a.assign else "open")
@@ -1417,24 +1411,24 @@ def cmd_task(root: Path, a: argparse.Namespace) -> int:
         opened: list[dict] = []
         if act == "claim":
             if t["status"] == "done":
-                raise AstError(f"task #{t['id']} is already done", EXIT_CONFLICT)
+                raise WarrenError(f"task #{t['id']} is already done", EXIT_CONFLICT)
             if t["status"] == "waiting":
-                raise AstError(f"task #{t['id']} waits on {t.get('after')}", EXIT_CONFLICT)
+                raise WarrenError(f"task #{t['id']} waits on {t.get('after')}", EXIT_CONFLICT)
             if t["owner"] and t["owner"] != me:
-                raise AstError(f"task #{t['id']} is owned by {t['owner']}", EXIT_CONFLICT)
+                raise WarrenError(f"task #{t['id']} is owned by {t['owner']}", EXIT_CONFLICT)
             t, _ = _set_task_status(root, a.id, "claimed", me, "claim")
             note = "claim"
         else:  # update
             if not a.status and not a.note:
-                raise AstError("task update needs --status and/or --note")
+                raise WarrenError("task update needs --status and/or --note")
             if a.status == "done" and me != USER and not (a.note or "").strip():
-                raise AstError("say what you checked before calling it done",
+                raise WarrenError("say what you checked before calling it done",
                                hint=f'wrn task update {t["id"]} --status done --note "tests pass, tried it by hand"')
             if a.status:
                 if t["status"] == "waiting" and me != USER:
-                    raise AstError(f"task #{t['id']} waits on {t.get('after')}", EXIT_CONFLICT)
+                    raise WarrenError(f"task #{t['id']} waits on {t.get('after')}", EXIT_CONFLICT)
                 if t["owner"] and t["owner"] != me and me != USER:
-                    raise AstError(f"task #{t['id']} is owned by {t['owner']}", EXIT_CONFLICT)
+                    raise WarrenError(f"task #{t['id']} is owned by {t['owner']}", EXIT_CONFLICT)
             note = " · ".join(x for x in (a.status and f"→ {a.status}", a.note) if x)
             t, opened = _set_task_status(root, a.id, a.status or t["status"], me, note)
     notify_to = [t["created_by"], prev_owner, t["owner"]]
@@ -1467,7 +1461,7 @@ def cmd_review(root: Path, a: argparse.Namespace) -> int:
     _forbid_helper(root, me, f"review {act}")
     if act == "request":
         if a.commit and a.commit.startswith("-"):  # it reaches `git diff-tree`: never let it become an option
-            raise AstError(f"invalid --commit {a.commit!r}")
+            raise WarrenError(f"invalid --commit {a.commit!r}")
         reviewers = _recipients(root, me, a.to)
         body = _body(a, required=False).rstrip()
         if a.commit and (root / "graph.db").exists():
@@ -1489,13 +1483,13 @@ def cmd_review(root: Path, a: argparse.Namespace) -> int:
         return 0
     body = _body(a, required=False).rstrip()
     if act == "changes" and not body:
-        raise AstError("changes needs --body with what to fix")
+        raise WarrenError("changes needs --body with what to fix")
     with _locked(root):
         p, r = _item(root, "reviews", a.id, "review")
         if r["status"] != "pending":
-            raise AstError(f"R{r['id']} is already {r['status']}", EXIT_CONFLICT)
+            raise WarrenError(f"R{r['id']} is already {r['status']}", EXIT_CONFLICT)
         if me not in r["reviewers"] and me != USER:
-            raise AstError(f"{me} is not a reviewer of R{a.id}", EXIT_CONFLICT)
+            raise WarrenError(f"{me} is not a reviewer of R{a.id}", EXIT_CONFLICT)
         verdict = "approved" if act == "approve" else "changes"
         verdicts = r.setdefault("verdicts", {})
         verdicts[me] = verdict
@@ -1544,7 +1538,7 @@ def cmd_answer(root: Path, me: str, qid: int, body: str) -> int:
     with _locked(root):
         p, q = _item(root, "forum", qid, "question")
         if q["status"] != "open":
-            raise AstError(f"Q{qid} is already {q['status']}", EXIT_CONFLICT)
+            raise WarrenError(f"Q{qid} is already {q['status']}", EXIT_CONFLICT)
         n = len(q["posts"]) + 1
         q["posts"].append({"n": n, "by": me, "at": now_iso(), "body": body.rstrip()})
         _write_json(p, q)
@@ -1559,11 +1553,11 @@ def cmd_resolve(root: Path, me: str, qid: int, accept: int | None) -> int:
     with _locked(root):
         p, q = _item(root, "forum", qid, "question")
         if q["status"] != "open":
-            raise AstError(f"Q{qid} is already {q['status']}", EXIT_CONFLICT)
+            raise WarrenError(f"Q{qid} is already {q['status']}", EXIT_CONFLICT)
         if me not in (q["by"], USER):
-            raise AstError("only the question author or the user can resolve", EXIT_CONFLICT)
+            raise WarrenError("only the question author or the user can resolve", EXIT_CONFLICT)
         if accept is not None and not 1 <= accept <= len(q["posts"]):
-            raise AstError(f"Q{qid} has no answer {accept}")
+            raise WarrenError(f"Q{qid} has no answer {accept}")
         q.update(status="resolved", accepted=accept, resolved_by=me)
         _write_json(p, q)
         if accept:
@@ -1680,11 +1674,11 @@ def cmd_poll(root: Path, a: argparse.Namespace) -> int:
     if act == "create":
         options = list(dict.fromkeys(o.strip() for o in a.options.split(",") if o.strip()))
         if len(options) < 2:
-            raise AstError("a poll needs at least 2 --options")
+            raise WarrenError("a poll needs at least 2 --options")
         voters = [n for n, x in _agents(root).items() if not x.get("stale")] if a.to == "all" else _recipients(root, me, a.to) + [me]
-        voters = [v for v in voters if v != USER and not _is_helper(root, v)]
+        voters = [v for v in voters if v != USER]
         if len(voters) < 2:
-            raise AstError("a poll needs at least 2 agents to vote")
+            raise WarrenError("a poll needs at least 2 agents to vote")
         with _locked(root):
             pid = _next_id(root / "polls")
             _write_json(root / "polls" / f"{pid}.json", {"id": pid, "title": a.title, "options": options, "by": me, "at": now_iso(),
@@ -1695,15 +1689,14 @@ def cmd_poll(root: Path, a: argparse.Namespace) -> int:
     with _locked(root):
         path, p = _item(root, "polls", a.id, "poll")
         if p["status"] != "open":
-            raise AstError(f"P{p['id']} is already decided: {p['decision']}", EXIT_CONFLICT)
+            raise WarrenError(f"P{p['id']} is already decided: {p['decision']}", EXIT_CONFLICT)
         left = p.get("runoff") or p["options"]
         if act == "vote":
-            _forbid_helper(root, me, "poll vote")
             if a.option not in left:
-                raise AstError(f"choose one of: {', '.join(left)}")
+                raise WarrenError(f"choose one of: {', '.join(left)}")
             why = _body(a, required=False).strip()
             if not why and me != USER:
-                raise AstError("a vote needs its reason", hint=f'wrn poll vote {p["id"]} {a.option} --body "why, and what you checked"')
+                raise WarrenError("a vote needs its reason", hint=f'wrn poll vote {p["id"]} {a.option} --body "why, and what you checked"')
             if me not in p["voters"]:
                 p["voters"].append(me)
             p["votes"][me] = a.option
@@ -1712,17 +1705,17 @@ def cmd_poll(root: Path, a: argparse.Namespace) -> int:
             print(f"[wrn] voted {a.option} on P{p['id']}")
         else:  # decide
             if me != USER:
-                raise AstError("a poll is decided by its votes; only the user can settle it early", EXIT_CONFLICT,
+                raise WarrenError("a poll is decided by its votes; only the user can settle it early", EXIT_CONFLICT,
                                hint=f"still missing: {', '.join(_poll_owes(p)) or '-'}")
             choice = a.option
             if not choice:
                 tally = _tally(p)
                 leaders = [o for o, n in tally.items() if n == max(tally.values())]
                 if len(leaders) > 1:
-                    raise AstError(f"tie ({' vs '.join(leaders)}); pass the option to decide")
+                    raise WarrenError(f"tie ({' vs '.join(leaders)}); pass the option to decide")
                 choice = leaders[0]
             if choice not in p["options"]:
-                raise AstError(f"choose one of: {', '.join(p['options'])}")
+                raise WarrenError(f"choose one of: {', '.join(p['options'])}")
             _poll_close(root, p, choice, USER)
             print(f"[wrn] P{p['id']} decided: {p['decision']}")
     _sweep(root)
@@ -1803,13 +1796,13 @@ def cmd_debate(root: Path, a: argparse.Namespace) -> int:
     if act == "open":
         _forbid_helper(root, me, "debate open")
         if not body:
-            raise AstError("open needs --body with the concrete proposal everyone will agree or object to")
+            raise WarrenError("open needs --body with the concrete proposal everyone will agree or object to")
         others = [n for n, x in _agents(root).items() if not x.get("stale") and x.get("kind") != "helper"] if a.to == "all" else [n for n in _recipients(root, me, a.to) if not _is_helper(root, n)]
         participants = list(dict.fromkeys(([me] if me != USER else []) + [n for n in others if n != USER]))
         if not participants:
-            raise AstError("no active agents to participate in debate")
+            raise WarrenError("no active agents to participate in debate")
         if len(participants) < 2 and me != USER:
-            raise AstError("a debate needs at least 2 participants")
+            raise WarrenError("a debate needs at least 2 participants")
         with _locked(root):
             did = _next_id(root / "debates")
             d = {"id": did, "title": a.title, "type": a.type, "by": me, "at": now_iso(), "status": "open",
@@ -1825,35 +1818,35 @@ def cmd_debate(root: Path, a: argparse.Namespace) -> int:
     with _locked(root):
         path, d = _item(root, "debates", a.id, "debate")
         if d["status"] != "open":
-            raise AstError(f"D{d['id']} is already {d['status']}", EXIT_CONFLICT)
+            raise WarrenError(f"D{d['id']} is already {d['status']}", EXIT_CONFLICT)
         if d.get("unverified") and act in ("agree", "object") and me not in (USER, *d["participants"]) and not _is_helper(root, me):
             d["participants"].append(me)  # nobody was left to check it: any other agent may step in
         if act == "close":
             if me != USER:
-                raise AstError("only the user can force-close a debate", EXIT_CONFLICT)
+                raise WarrenError("only the user can force-close a debate", EXIT_CONFLICT)
             d.update(status="closed", outcome=body or _t("debate.user_closed_outcome"), closed_at=now_iso())
             _decide(root, f"debate#{d['id']} ({d['type']})", d["title"], _t("debate.user_closed_decision", outcome=d["outcome"]), USER)
             note = _t("debate.user_closed_note", outcome=d["outcome"])
         elif me not in d["participants"] and me != USER and not (act == "say" and _is_helper(root, me)):
-            raise AstError(f"{me} is not a participant of D{d['id']}", EXIT_CONFLICT)
+            raise WarrenError(f"{me} is not a participant of D{d['id']}", EXIT_CONFLICT)
         elif act == "say":
             if not body:
-                raise AstError("say needs --body")
+                raise WarrenError("say needs --body")
             d["posts"].append({"by": me, "at": now_iso(), "body": body})
             note = f"{me}: {body}"
         elif act == "propose":
             _forbid_helper(root, me, "debate propose")
             if not body:
-                raise AstError("propose needs --body with the full revised proposal")
+                raise WarrenError("propose needs --body with the full revised proposal")
             d["revisions"].append({"by": me, "at": now_iso(), "text": body})
             d["stances"] = {me: {"rev": len(d["revisions"]), "stance": "agree", "reason": _t("debate.proposer"), "at": now_iso()}} if me in d["participants"] else {}
             note = _t("debate.new_rev", me=me, rev=len(d["revisions"]), body=body)
         else:  # agree / object
             _forbid_helper(root, me, f"debate {act}")
             if me == USER:
-                raise AstError("the user is not a participant; use `say` or `close`")
+                raise WarrenError("the user is not a participant; use `say` or `close`")
             if act == "object" and not body:
-                raise AstError("object needs --body with the reason (and ideally what would make you agree)")
+                raise WarrenError("object needs --body with the reason (and ideally what would make you agree)")
             d["stances"][me] = {"rev": len(d["revisions"]), "stance": "agree" if act == "agree" else "object",
                                 "reason": body, "at": now_iso()}
             note = f"{me}: {_t('debate.agree') if act == 'agree' else _t('debate.object')}" + (f" — {body}" if body else "")
@@ -1893,7 +1886,12 @@ def _sibling(name: str):
     if here not in sys.path:
         sys.path.insert(0, here)
     import importlib
-    return importlib.import_module(name)
+    try:
+        return importlib.import_module(name)
+    except ModuleNotFoundError as e:
+        if e.name != name:
+            raise
+        raise WarrenError(f"{name}.py is not installed", hint=f"put it next to {Path(__file__).name}, or reinstall Warren") from None
 
 
 def _graph():
@@ -1986,20 +1984,20 @@ def cmd_lock(root: Path, action: str, me: str | None, paths: list[str], note: st
     _touch(root, me)
     _forbid_helper(root, me, f"lock {action}")
     if not paths:
-        raise AstError("give at least one path")
+        raise WarrenError("give at least one path")
     keys = [_norm(root, x) for x in paths]
     with _locked(root):
         locks = _locks(root)
         if action == "add":
             taken = [f"{k} ({locks[k]['owner']})" for k in keys if k in locks and locks[k]["owner"] != me]
             if taken:  # all-or-nothing
-                raise AstError("already locked: " + ", ".join(taken), EXIT_CONFLICT)
+                raise WarrenError("already locked: " + ", ".join(taken), EXIT_CONFLICT)
             for k in keys:
                 locks[k] = {"owner": me, "at": now_iso(), "note": note}
         else:
             others = [k for k in keys if k in locks and locks[k]["owner"] != me and not (force and me == USER)]
             if others:
-                raise AstError("not your lock: " + ", ".join(others) + " (the user may --force)", EXIT_CONFLICT)
+                raise WarrenError("not your lock: " + ", ".join(others) + " (the user may --force)", EXIT_CONFLICT)
             for k in keys:
                 locks.pop(k, None)
         _write_json(lf, locks)
@@ -2021,7 +2019,7 @@ def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
 def cmd_worktree(root: Path, action: str, me: str | None, base: str) -> int:
     repo = root.parent
     if _git(repo, "rev-parse", "--show-toplevel").returncode != 0:
-        raise AstError(f"{repo} is not a git repository")
+        raise WarrenError(f"{repo} is not a git repository")
     if action == "list":
         sys.stdout.write(_git(repo, "worktree", "list").stdout)
         return 0
@@ -2029,20 +2027,17 @@ def cmd_worktree(root: Path, action: str, me: str | None, base: str) -> int:
     _touch(root, me)
     _forbid_helper(root, me, f"worktree {action}")
     path, branch = root / "worktrees" / me, f"warren/{me}"
-    if _git(repo, "rev-parse", "--verify", "--quiet", branch).returncode != 0 and \
-            _git(repo, "rev-parse", "--verify", "--quiet", f"ast/{me}").returncode == 0:
-        branch = f"ast/{me}"  # made before the rename: keep working on it
     if action == "add":
         if path.exists():
             print(f"[wrn] worktree already at {path} (branch {branch})")
             return 0
         if base.startswith("-"):  # passed to `git worktree add`: never let it become an option
-            raise AstError(f"invalid --base {base!r}")
+            raise WarrenError(f"invalid --base {base!r}")
         has_branch = _git(repo, "rev-parse", "--verify", "--quiet", branch).returncode == 0
         args = ["worktree", "add", str(path), branch] if has_branch else ["worktree", "add", "-b", branch, str(path), base]
         r = _git(repo, *args)
         if r.returncode != 0:
-            raise AstError(r.stderr.strip())
+            raise WarrenError(r.stderr.strip())
         with _locked(root):
             ap = root / "agents" / f"{me}.json"
             a = _read_json(ap)
@@ -2053,7 +2048,7 @@ def cmd_worktree(root: Path, action: str, me: str | None, base: str) -> int:
         return 0
     r = _git(repo, "worktree", "remove", str(path))  # refuses on uncommitted changes: never lose work
     if r.returncode != 0:
-        raise AstError(r.stderr.strip() + " (commit or stash first; branch is kept)")
+        raise WarrenError(r.stderr.strip() + " (commit or stash first; branch is kept)")
     with _locked(root):
         ap = root / "agents" / f"{me}.json"
         a = _read_json(ap)
@@ -2185,14 +2180,14 @@ def cmd_log(root: Path, n: int, follow: bool) -> int:
             return 0
 
 
+_OLD_TUNNEL_HINT = f"rename the folder {OLD_TUNNEL} to {TUNNEL} and run `wrn setup` again: messages, tasks and history stay"
+
+
 def cmd_setup(target: Path, lang_opt: str | None = None) -> int:
     root = target.resolve() / TUNNEL
-    legacy = next((target.resolve() / t for t in LEGACY_TUNNELS if (target.resolve() / t / ".lock").exists()), None)
-    if legacy and not root.exists():  # a tunnel from before the rename: keep it (worktrees and history live there)
-        root = legacy
+    if (target.resolve() / OLD_TUNNEL / ".lock").exists() and not root.exists():
+        raise WarrenError(f"found an old {OLD_TUNNEL}/ tunnel", hint=_OLD_TUNNEL_HINT)
     lg = set_lang(root, lang_opt)
-    if root == legacy:
-        print(_t("setup.legacy", root=root))
     for d in (*ITEM_DIRS, f"mail/{USER}"):
         (root / d).mkdir(parents=True, exist_ok=True)
     (root / ".lock").touch()  # marks a live tunnel (a committed copy inside a worktree has none)
@@ -2211,11 +2206,6 @@ def cmd_setup(target: Path, lang_opt: str | None = None) -> int:
         _write_text(proto, RULES_MD)
     elif current != RULES_MD:  # keep project-local edits on re-run
         print(t("setup.proto_kept", path=proto))
-    old = target.resolve() / ".cgt"  # import history from the 2-agent cgt tunnel
-    for src, dst in ((old / "PROGRESS.md", root / "PROGRESS.md"), (old / "inbox" / "transcript.md", root / "transcript.md")):
-        if src.exists() and not dst.exists():
-            shutil.copy2(src, dst)
-            print(_t("setup.imported", src=src))
     print(_t("setup.ready", root=root, lang=lg))
     return 0
 
@@ -2280,7 +2270,7 @@ def cmd_help(topic: str | None, parser: argparse.ArgumentParser) -> int:
     subs = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices
     topic = topic.lower()
     if topic not in TOPICS and topic not in subs:
-        raise AstError(f"no help for {topic!r}", hint=f"topics: {', '.join(TOPICS)}; commands: `wrn --help`")
+        raise WarrenError(f"no help for {topic!r}", hint=f"topics: {', '.join(TOPICS)}; commands: `wrn --help`")
     if topic in TOPICS:
         print(TOPICS[topic])
         if topic in subs:
@@ -2387,6 +2377,7 @@ def _is_hook_cmd(command: str) -> bool:
     for tok in parts[:at]:
         low = tok.replace("\\", "/").lower()
         base = low.rsplit("/", 1)[-1]
+        # "ast" and agent_social_tunnel: hooks installed before 0.2, still found so that they can be removed
         if base.rsplit(".", 1)[0] in ("wrn", "warren", "ast") and base.rsplit(".", 1)[-1] in (base, "cmd", "exe", "bat", "ps1") \
                 or any(x in low for x in ("agent_social_tunnel", "agent-social-tunnel", "/warren.py")):
             return True
@@ -2463,7 +2454,7 @@ def _capture(fn, *args, **kwargs) -> tuple[int, str]:
             try:
                 res = fn(*args, **kwargs)
                 rc = res if isinstance(res, int) else 0
-            except AstError as e:
+            except WarrenError as e:
                 buf.write(f"[wrn] {e}\n")
                 rc = e.code
     return rc, buf.getvalue()
@@ -2569,7 +2560,7 @@ def _make_server(root: Path, port: int):
             if path == "/api/send":
                 try:
                     return self._send(200, _app().send(root, form.get("to", [""])[0], body))
-                except AstError as e:
+                except WarrenError as e:
                     return self._send(400, str(e))
             rc, out = _capture(cmd_say, root, body, allow_agent_env=True)
             self._send(200 if rc == 0 else 400, html.escape(out))
@@ -2713,9 +2704,8 @@ def cmd_mcp(root_hint: Path | None) -> int:
 
 def _find_tunnel(start: Path) -> Path | None:
     for d in (start, *start.parents):
-        for name in (TUNNEL, *LEGACY_TUNNELS):
-            if (d / name / ".lock").exists():  # live tunnel; skips a committed copy inside a worktree
-                return d / name
+        if (d / TUNNEL / ".lock").exists():  # live tunnel; skips a committed copy inside a worktree
+            return d / TUNNEL
     return None
 
 
@@ -2731,7 +2721,7 @@ def _body(a: argparse.Namespace, required: bool = True) -> str:
     else:
         text = ""
     if required and not text.strip():
-        raise AstError("empty body")
+        raise WarrenError("empty body")
     return text
 
 
@@ -2915,6 +2905,7 @@ def _top_help() -> str:
         out.append(f"{title}:")
         out += [f"  {c:<{width}}{_SUMMARY.get(c, '')}" for c in cmds]
         out.append("")
+    out.append("Any program named wrn-<name> on your PATH also runs as `wrn <name>`.")
     out.append("Run `wrn <command> --help` for details and examples. Start with: wrn setup, wrn join <name>, wrn rule.")
     return "\n".join(out)
 
@@ -3088,16 +3079,16 @@ def cmd_completion(shell: str, parser: argparse.ArgumentParser) -> int:
     esac
     COMPREPLY=($(compgen -W "$opts" -- "$cur"))
 }}
-complete -o default -F _wrn wrn ast""")
+complete -o default -F _wrn wrn""")
     elif shell == "zsh":
         print("autoload -U +X bashcompinit && bashcompinit")
         return cmd_completion("bash", parser)
     else:
         table = "; ".join(f"'{c}' = @({', '.join(repr(x) for x in w)})" for c, w in subs.items())
         print(f"""$__wrnSubs = @{{ {table} }}
-Register-ArgumentCompleter -Native -CommandName wrn, ast -ScriptBlock {{
-    param($word, $ast, $cursor)
-    $parts = $ast.CommandElements | ForEach-Object {{ $_.ToString() }}
+Register-ArgumentCompleter -Native -CommandName wrn -ScriptBlock {{
+    param($word, $line, $cursor)
+    $parts = $line.CommandElements | ForEach-Object {{ $_.ToString() }}
     if ($parts.Count -le 2 -and -not ($parts.Count -eq 2 -and $word -eq '')) {{ $c = @({', '.join(repr(c) for c in subs)}) }}
     else {{ $c = $__wrnSubs[$parts[1]] }}
     $c | Where-Object {{ $_ -like "$word*" }} | ForEach-Object {{ [System.Management.Automation.CompletionResult]::new($_) }}
@@ -3116,11 +3107,11 @@ def _item_id(text: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     dir_parent = argparse.ArgumentParser(add_help=False)
     dir_parent.add_argument("--dir", type=Path, default=argparse.SUPPRESS,
-                            help="tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/) upward")
+                            help="tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ upward")
 
     parser = _Parser(prog="wrn", formatter_class=argparse.RawDescriptionHelpFormatter,
                      description="Warren: coding agents and their user collaborate through a local .warren/ folder.")
-    parser.add_argument("--dir", type=Path, default=None, help="tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ (or legacy .ast/) upward")
+    parser.add_argument("--dir", type=Path, default=None, help="tunnel dir (.warren); default $WARREN_DIR or nearest .warren/ upward")
     parser.add_argument("-V", "--version", action="version", version=f"wrn (Warren) {__version__}")
     sub = parser.add_subparsers(dest="command", required=True, metavar="<command>", help="one of the commands below")
 
@@ -3380,10 +3371,35 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _find_extension(name: str) -> str | None:
+    """`wrn foo` runs the program `wrn-foo`, like git does. Only absolute PATH entries count, which the user chose:
+    shutil.which would look in the current folder first on Windows, and a cloned repository could bring its own."""
+    if not re.fullmatch(r"[a-z][a-z0-9-]*", name):
+        return None
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        d = Path(entry.strip('"'))
+        if not entry or not d.is_absolute():
+            continue
+        f = d / (f"wrn-{name}.exe" if os.name == "nt" else f"wrn-{name}")
+        if f.is_file() and os.access(f, os.X_OK):
+            return str(f)
+    return None
+
+
+def _run_extension(exe: str, args: list[str]) -> int:
+    root = _find_tunnel(Path.cwd())
+    env = {**os.environ, **({"WARREN_DIR": str(root)} if root and not _env("DIR") else {})}
+    return subprocess.run([exe, *args], env=env, check=False).returncode  # shares the terminal it was typed in
+
+
 def main(argv: list[str] | None = None) -> int:
-    if argv is None:
+    typed = argv is None  # by a person or agent on the command line, not by the MCP server
+    if typed:
         _ensure_utf8_stdio()
+        argv = sys.argv[1:]
     parser = build_parser()
+    if typed and argv and argv[0] not in _SUMMARY and (exe := _find_extension(argv[0])):
+        return _run_extension(exe, argv[1:])
     a = parser.parse_args(argv)
     for attr in ("me", "assign", "watch", "agent", "sender", "owner"):
         if isinstance(getattr(a, attr, None), str):
@@ -3416,10 +3432,10 @@ def main(argv: list[str] | None = None) -> int:
         if _env("HELPER_LOCKED") == "1":
             locked_dir = Path(env_dir).resolve() if env_dir else None
             if locked_dir is None or root is None or root.resolve() != locked_dir:
-                raise AstError("locked helper cannot access another tunnel", EXIT_CONFLICT)
+                raise WarrenError("locked helper cannot access another tunnel", EXIT_CONFLICT)
             locked_agent = _env("AGENT")
             if hasattr(a, "me") and a.me and locked_agent and a.me != locked_agent:
-                raise AstError(f"locked helper '{locked_agent}' cannot impersonate '{a.me}'", EXIT_CONFLICT)
+                raise WarrenError(f"locked helper '{locked_agent}' cannot impersonate '{a.me}'", EXIT_CONFLICT)
         if c == "mcp":
             return cmd_mcp(a.dir or (Path(env_dir) if env_dir else None))
         if c == "helper":
@@ -3439,7 +3455,7 @@ def main(argv: list[str] | None = None) -> int:
                     init=a.init,
                 )
             except RuntimeError as exc:
-                raise AstError(str(exc)) from exc
+                raise WarrenError(str(exc)) from exc
         if root is not None and hasattr(a, "me") and not a.me:
             a.me = _norm_agent(_env("AGENT"), quiet=True) or _session_agent(root, _current_session_id())
         if c == "rule":
@@ -3450,7 +3466,9 @@ def main(argv: list[str] | None = None) -> int:
             live = root if root is not None and root.is_dir() else None
             return _activity().cmd_shell(live, a.me, a.shell, a.script_file, a.cwd, a.timeout, a.quiet_log)
         if root is None or not root.is_dir():
-            raise AstError("no .warren/ tunnel found here or in any parent folder", hint="run `wrn setup` in your project folder, or pass --dir")
+            old = any((d / OLD_TUNNEL / ".lock").exists() for d in (Path.cwd(), *Path.cwd().parents))
+            raise WarrenError("no .warren/ tunnel found here or in any parent folder",
+                              hint=_OLD_TUNNEL_HINT if old else "run `wrn setup` in your project folder, or pass --dir")
         if c == "join":
             return cmd_join(root, a.name, a.kind, a.role)
         if c == "leave":
@@ -3518,8 +3536,8 @@ def main(argv: list[str] | None = None) -> int:
             return _activity().cmd_activity(root, a.agent, a.tool, a.n, a.follow, a.json, a.prune)
         if c == "watch":
             return _activity().cmd_watch(root, a.action)
-        raise AstError(f"unknown command {c}")
-    except AstError as e:
+        raise WarrenError(f"unknown command {c}")
+    except WarrenError as e:
         _err(str(e), e.hint)
         return e.code
     except KeyboardInterrupt:  # Ctrl-C (e.g. during `wrn wait`): no traceback; locks are released by the OS / finally

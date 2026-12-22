@@ -25,8 +25,8 @@ def _subcommands() -> set[str]:
 def test_every_mentioned_command_exists(doc: Path) -> None:
     text = doc.read_text(encoding="utf-8")
     known = _subcommands()
-    used = set(re.findall(r"(?<![\w/.-])(?:wrn|ast) ([a-z][a-z-]*)", text))
-    # prose like "ast command" / "wrn finds" is not a subcommand call: only check names that look like one
+    used = set(re.findall(r"(?<![\w/.-])wrn ([a-z][a-z-]*)", text))
+    # prose like "wrn finds" is not a subcommand call: only check names that look like one
     unknown = sorted(u for u in used if u not in known and u not in {"command", "finds", "is", "and", "or", "the"})
     assert not unknown, f"{doc.name} mentions commands that do not exist: {unknown}"
 

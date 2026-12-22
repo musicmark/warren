@@ -332,7 +332,7 @@ def test_child_wrn_never_gets_the_key(monkeypatch, tmp_path):
     monkeypatch.setenv("NVIDIA_API_KEY", FAKE_KEY)
     monkeypatch.setenv("WARREN_HELPER_API_KEY", FAKE_KEY)
     monkeypatch.setattr(H.subprocess, "run", fake_run)
-    H._run_ast_subprocess(tmp_path / ".warren", ["status"], "h")
+    H._run_wrn_subprocess(tmp_path / ".warren", ["status"], "h")
     assert "NVIDIA_API_KEY" not in seen and "WARREN_HELPER_API_KEY" not in seen
     assert seen["WARREN_HELPER_LOCKED"] == "1"
 
@@ -381,7 +381,7 @@ def test_ctrl_c_leaves_the_tunnel(tmp_path, monkeypatch, capsys):
             raise KeyboardInterrupt
         return H.subprocess.CompletedProcess(args, 0, "ok", "")
 
-    monkeypatch.setattr(H, "_run_ast_subprocess", fake_sub)
+    monkeypatch.setattr(H, "_run_wrn_subprocess", fake_sub)
     monkeypatch.setattr(H, "_install_sigterm", lambda: None)
     monkeypatch.setenv("WARREN_HELPER_API_KEY", FAKE_KEY)
     monkeypatch.chdir(tmp_path)

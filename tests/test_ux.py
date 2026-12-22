@@ -91,7 +91,7 @@ def test_version_and_help(proj: Path) -> None:
     assert wrn(proj, "--version").stdout.strip() == f"wrn (Warren) {v}"
     assert wrn(proj, "version").stdout.strip() == f"wrn (Warren) {v}"
     top = wrn(proj, "--help").stdout
-    assert "Everyday:" in top and "Extensions:" in top and top.index("send") < top.index("Optional commands:")
+    assert "Everyday:" in top and "Extensions:" in top and top.index("send") < top.index("Extensions:")
     for c in [c for _, cmds in warren.CMD_GROUPS for c in cmds]:
         r = wrn(proj, c, "--help")
         assert r.returncode == 0, c

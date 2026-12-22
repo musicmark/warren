@@ -68,8 +68,8 @@ SETTING_KEYS: dict[str, tuple[str, ...]] = {
     "timeout": ("WARREN_HELPER_TIMEOUT",),
     "retries": ("WARREN_HELPER_RETRIES",),
     "allow_http": ("WARREN_HELPER_ALLOW_HTTP",),
-    "name": ("WARREN_HELPER_NAME", "WARREN_AGENT_NAME", "AST_HELPER_NAME", "AST_AGENT_NAME"),
-    "role": ("WARREN_HELPER_ROLE", "WARREN_AGENT_ROLE", "AST_HELPER_ROLE", "AST_AGENT_ROLE"),
+    "name": ("WARREN_HELPER_NAME", "WARREN_AGENT_NAME"),
+    "role": ("WARREN_HELPER_ROLE", "WARREN_AGENT_ROLE"),
 }
 PLACEHOLDER_RE = re.compile(r"여기에|your[-_ ]?(api[-_ ]?)?key|<[^>]*>|^nvapi-$|^sk-$|\.\.\.|xxxx", re.IGNORECASE)
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
@@ -88,15 +88,15 @@ SENSITIVE_NAME_RE = re.compile(
     r".*\.(?:key|pem|p12|pfx|kdbx|jks)|"
     r".*secret.*|.*credential.*|"
     r"\.aws(?:/.*)?|\.ssh(?:/.*)?|"
-    r"\.(?:warren|ast)/mail(?:/.*)?|\.(?:warren|ast)/transcript\.md"
+    r"\.warren/mail(?:/.*)?|\.warren/transcript\.md"
     r")$",
     re.IGNORECASE,
 )
-FORBIDDEN_AST_FLAGS = ("--from", "--for", "--me", "--sender", "--dir", "--file")
+FORBIDDEN_WRN_FLAGS = ("--from", "--for", "--me", "--sender", "--dir", "--file")
 MAX_TOOL_OUTPUT_CHARS = 12000
 
 # (command,) or (command, subcommand) the wrn_cmd tool may run
-ALLOWED_AST_SIMPLE = {
+ALLOWED_WRN_SIMPLE = {
     "status",
     "agents",
     "log",
@@ -110,7 +110,7 @@ ALLOWED_AST_SIMPLE = {
     "answer",
     "progress",
 }
-ALLOWED_AST_SUB = {
+ALLOWED_WRN_SUB = {
     "task": {"list", "show"},
     "review": {"list", "show"},
     "debate": {"list", "show", "say"},
@@ -571,7 +571,7 @@ def _tool_search_text(workspace: Path, args: dict[str, Any]) -> str:
     return "\n".join(hits) if hits else "(no matches)"
 
 
-def _run_ast_subprocess(
+def _run_wrn_subprocess(
     root: Path,
     args: list[str],
     agent_name: str,
@@ -612,18 +612,18 @@ def _validate_wrn_cmd(args: list[str]) -> str | None:
         low = tok.lower()
         opt = low.split("=", 1)[0]
         if opt.startswith("--") and opt not in ("--follow", "--status"):
-            for flag in FORBIDDEN_AST_FLAGS:
+            for flag in FORBIDDEN_WRN_FLAGS:
                 if opt == flag or (len(opt) >= 3 and flag.startswith(opt)):
                     return f"the helper may not pass `{flag}` itself"
-    if cmd in ALLOWED_AST_SIMPLE:
+    if cmd in ALLOWED_WRN_SIMPLE:
         return None
-    if cmd in ALLOWED_AST_SUB:
+    if cmd in ALLOWED_WRN_SUB:
         if len(args) < 2:
-            return f"`wrn {cmd}` needs a subcommand: {sorted(ALLOWED_AST_SUB[cmd])}"
+            return f"`wrn {cmd}` needs a subcommand: {sorted(ALLOWED_WRN_SUB[cmd])}"
         sub = args[1]
-        if sub in ALLOWED_AST_SUB[cmd]:
+        if sub in ALLOWED_WRN_SUB[cmd]:
             return None
-        return f"the helper may not run `wrn {cmd} {sub}` (allowed: {sorted(ALLOWED_AST_SUB[cmd])})"
+        return f"the helper may not run `wrn {cmd} {sub}` (allowed: {sorted(ALLOWED_WRN_SUB[cmd])})"
     return f"the helper may not run `wrn {cmd}` (read/communication only)"
 
 
@@ -635,7 +635,7 @@ def _tool_wrn_cmd(root: Path, args_obj: dict[str, Any], agent_name: str) -> str:
     if err:
         return f"[refused] {err}"
     try:
-        proc = _run_ast_subprocess(root, raw_args, agent_name)
+        proc = _run_wrn_subprocess(root, raw_args, agent_name)
     except subprocess.TimeoutExpired:
         return "[error] wrn command timed out (60s)"
     except Exception as exc:
@@ -802,7 +802,7 @@ Project workspace: {workspace}
 """
 
 
-def _parse_ast_messages(raw: str) -> list[dict[str, str]]:
+def _parse_wrn_messages(raw: str) -> list[dict[str, str]]:
     matches = list(HEADER_RE.finditer(raw))
     if not matches:
         stripped = raw.strip()
@@ -988,21 +988,21 @@ def run_helper_command(
     agent_role = cfg["agent_role"]
     _install_sigterm()
 
-    join_res = _run_ast_subprocess(root, ["join", agent_name, "--kind", "helper", "--role", agent_role], agent_name)
+    join_res = _run_wrn_subprocess(root, ["join", agent_name, "--kind", "helper", "--role", agent_role], agent_name)
     if join_res.returncode != 0:
         raise HelperError(f"wrn join failed: {(join_res.stderr or join_res.stdout).strip()}")
     print(join_res.stdout.strip())
 
     try:
-        rule_res = _run_ast_subprocess(root, ["rule", "--for", agent_name], agent_name)
+        rule_res = _run_wrn_subprocess(root, ["rule", "--for", agent_name], agent_name)
         protocol_text = rule_res.stdout.strip() if rule_res.returncode == 0 else ""
-        status_res = _run_ast_subprocess(root, ["status"], agent_name)
+        status_res = _run_wrn_subprocess(root, ["status"], agent_name)
         initial_status = status_res.stdout.strip() if status_res.returncode == 0 else ""
         print(f"[wrn helper] '{agent_name}' (read-only helper, {cfg['model']}) ready")
         print(f"  note: messages and project files it reads are sent to {urllib.parse.urlsplit(cfg['base_url']).netloc}.")
 
         if greet:
-            _run_ast_subprocess(
+            _run_wrn_subprocess(
                 root,
                 [
                     "send", "--from", agent_name, "--to", "all", "--body",
@@ -1025,7 +1025,7 @@ def run_helper_command(
         print(f"\n[{agent_name}] stopping, leaving the tunnel...")
     finally:
         try:
-            leave_res = _run_ast_subprocess(root, ["leave", "--for", agent_name], agent_name, timeout=30)
+            leave_res = _run_wrn_subprocess(root, ["leave", "--for", agent_name], agent_name, timeout=30)
             if leave_res.stdout.strip():
                 print(leave_res.stdout.strip())
         except (KeyboardInterrupt, Exception) as exc:  # a second Ctrl-C or a dead tunnel must not traceback
@@ -1039,7 +1039,7 @@ def _serve_loop(
     agent_name = cfg["agent_name"]
     errors = 0
     while True:
-        wait_res = _run_ast_subprocess(root, ["wait", "--for", agent_name], agent_name, timeout=None)
+        wait_res = _run_wrn_subprocess(root, ["wait", "--for", agent_name], agent_name, timeout=None)
         if wait_res.returncode == 124:
             continue
         if wait_res.returncode == 125:
@@ -1058,7 +1058,7 @@ def _serve_loop(
         if not raw:
             continue
 
-        for msg in _parse_ast_messages(raw):
+        for msg in _parse_wrn_messages(raw):
             sender, kind, target, body = msg["sender"], msg["kind"], msg["target"], msg["body"]
             if sender == agent_name:
                 continue
@@ -1088,7 +1088,7 @@ def _serve_loop(
                 send_cmd += ["--kind", "pong"]
             send_cmd += ["--body", reply]
 
-            send_res = _run_ast_subprocess(root, send_cmd, agent_name)
+            send_res = _run_wrn_subprocess(root, send_cmd, agent_name)
             if send_res.returncode == 0:
                 print(f"[sent] {send_res.stdout.strip()}\n{reply}")
             else:

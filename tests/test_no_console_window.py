@@ -19,11 +19,12 @@ from wrnlib import ROOT, git_repo, wrn, wrn_inproc
 
 CREATE_NO_WINDOW = 0x08000000
 DETACHED_PROCESS = 0x00000008
-MODULES = sorted(p for p in ROOT.glob("*.py") if p.name.startswith(("warren", "agent_social_tunnel")))
+MODULES = sorted(p for p in ROOT.glob("*.py") if p.name.startswith("warren"))
 SPAWNERS = {"run", "Popen", "call", "check_call", "check_output"}
-# Call sites allowed to skip the flags, as (module, enclosing function). Keep this empty: even GUI programs may be
-# reached through a console shim (a .cmd on PATH), and CREATE_NO_WINDOW is harmless for real GUI executables.
-GUI_LAUNCHES: set = set()
+# Call sites allowed to skip the flags, as (module, enclosing function). GUI programs do not belong here: they
+# may be reached through a console shim (a .cmd on PATH), and CREATE_NO_WINDOW is harmless for real GUI executables.
+# An extension typed as `wrn foo` shares the console it was typed in, so it opens no window and may be interactive.
+GUI_LAUNCHES: set = {("warren.py", "_run_extension")}
 
 
 def _calls(tree: ast.AST):

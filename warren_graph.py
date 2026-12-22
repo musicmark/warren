@@ -52,9 +52,9 @@ LANGS = {
     ".c": "c", ".h": "cpp", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".hh": "cpp", ".hpp": "cpp", ".hxx": "cpp",
     ".php": "php", ".swift": "swift", ".scala": "scala", ".sc": "scala",
 }
-SKIP_DIRS = {".git", ".warren", ".ast", "node_modules", "__pycache__", ".venv", "venv", "env", "dist", "build", "target",
+SKIP_DIRS = {".git", ".warren", "node_modules", "__pycache__", ".venv", "venv", "env", "dist", "build", "target",
              ".next", ".nuxt", ".mypy_cache", ".pytest_cache", ".tox", ".idea", ".vscode", "vendor", "bin", "obj"}
-TRACKED_SKIP_DIRS = {".git", ".warren", ".ast", "node_modules", "vendor"}
+TRACKED_SKIP_DIRS = {".git", ".warren", "node_modules", "vendor"}
 GRAPH_IGNORE = ("graph.db", "graph.db-wal", "graph.db-shm", "graph.lock")
 CONTAINERS = ("class", "interface", "impl")
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
@@ -152,7 +152,7 @@ _core = None
 
 def _use_lang(root: Path, core) -> None:
     """Pick the output language once per command. Uses warren.py's i18n (`add_messages` / `t`) when it has it;
-    otherwise the same rule on its own: $WARREN_LANG / $AST_LANG, then .warren/config.json "lang", then Korean
+    otherwise the same rule on its own: $WARREN_LANG, then .warren/config.json "lang", then Korean
     if the tunnel's PROTOCOL.md is Korean, else English."""
     global _lang, _core
     if hasattr(core, "add_messages") and hasattr(core, "t"):
@@ -160,7 +160,7 @@ def _use_lang(root: Path, core) -> None:
         _core = core
         return
     _core = None
-    lang = os.environ.get("WARREN_LANG") or os.environ.get("AST_LANG")
+    lang = os.environ.get("WARREN_LANG")
     if not lang:
         try:
             lang = (core._read_json(root / "config.json", {}) or {}).get("lang")
@@ -1350,7 +1350,7 @@ def cmd_graph(root: Path, a, core) -> int:
         refresh(root, core, conn, views)
         view = getattr(a, "view", None) or view_for(me, views)
         if view not in views:
-            raise core.AstError(_t("graph.err.no_view", view=view, views=", ".join(views)))
+            raise core.WarrenError(_t("graph.err.no_view", view=view, views=", ".join(views)))
 
         if act == "stats":
             for v, path in views.items():
@@ -1385,7 +1385,7 @@ def cmd_graph(root: Path, a, core) -> int:
         if act == "changes":
             target = a.agent or me
             if not target or target not in views or target == "base":
-                raise core.AstError(_t("graph.err.changes_needs_agent"))
+                raise core.WarrenError(_t("graph.err.changes_needs_agent"))
             rows = view_changes(conn, target)
             for c in rows:
                 what = _t(f"graph.change.{c['change']}") if c["change"] in ("added", "removed", "moved") else \
@@ -1420,7 +1420,7 @@ def cmd_graph(root: Path, a, core) -> int:
         spec = normalize_spec(a.target, list(views.values()))
         targets = resolve(conn, view, spec)
         if not targets:
-            raise core.AstError(_t("graph.err.not_found", target=a.target, view=view))
+            raise core.WarrenError(_t("graph.err.not_found", target=a.target, view=view))
 
         if act == "source":
             base_path = views[view]
@@ -1485,6 +1485,6 @@ def cmd_graph(root: Path, a, core) -> int:
             print(_t("graph.impact.foot", files=len(by_file), refs=len(rows))
                   + (_t("graph.impact.ambiguous", names=", ".join(sorted(amb))) if amb else ""))
             return 0
-        raise core.AstError(f"unknown graph action {act}")
+        raise core.WarrenError(f"unknown graph action {act}")
     finally:
         conn.close()

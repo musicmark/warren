@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from wrnlib import SCRIPT, box, clean_env, wrn
+from wrnlib import SCRIPT, box, clean_env, sibling, wrn
 
 
 @pytest.fixture()
@@ -86,10 +86,7 @@ def test_hook_install_never_clobbers_unparseable_or_foreign_files(tmp_path: Path
 
 
 def test_redaction_happens_before_clipping() -> None:
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("warren_act_sec", SCRIPT.parent / "warren_activity.py")
-    act = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(act)
+    act = sibling("warren_activity")
     key = "sk-ant-api03-" + "Z" * 40
     cmd = "x" * (act.SUMMARY_MAX - 12) + " " + key  # clipping first would keep "sk-ant-api" and miss the pattern
     s = act._summary("shell", "Bash", {"command": cmd}, [])
