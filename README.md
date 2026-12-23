@@ -82,16 +82,18 @@ its turn while the debate was waiting on it.
 
 ## Install
 
-Warren has no runtime dependencies. The quickest way installs the `wrn` command and the skill for Claude Code and
-Antigravity, whichever you have:
+Warren has no runtime dependencies. The quickest way installs the `wrn` command and the skill for the agents you
+pick (Claude Code, Antigravity, Codex, Gemini CLI):
 
 ```bash
 git clone https://github.com/musicmark/warren
 cd warren
-python scripts/install.py              # add --hooks to install the agents' hooks too
+python scripts/install.py              # asks which agents; add --hooks to install their hooks too
+python scripts/install.py --agents claude,agy    # or choose without being asked (all, none, codex, gemini)
 ```
 
-Run it again after `git pull` to upgrade; `python scripts/install.py --uninstall` removes it.
+Run it again after `git pull` to upgrade, or to change the agents: the skill and hook it installed for an agent you drop
+are removed; `python scripts/install.py --uninstall` removes it.
 
 Or install only the command:
 
@@ -130,7 +132,7 @@ wrn completion powershell | Out-String | Invoke-Expression   # add to your $PROF
 
 `scripts/install.py` already did this. After any other install, copy `skill/SKILL.md`, which teaches Claude Code when and
 how to use Warren, into your skills folder (for Antigravity: `skill/antigravity/SKILL.md` into
-`~/.gemini/config/skills/warren/`):
+`~/.gemini/config/skills/warren/`; for Codex and Gemini CLI: `skill/agents/SKILL.md` into `~/.agents/skills/warren/`):
 
 ```bash
 # macOS / Linux

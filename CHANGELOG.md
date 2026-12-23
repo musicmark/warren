@@ -7,6 +7,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- `scripts/install.py` asks which agents to set up (Claude Code, Antigravity, Codex, Gemini CLI), or takes
+  `--agents claude,agy`. Run it again to change the choice.
+- A skill for Codex and Gemini CLI (`skill/agents/SKILL.md`).
+
+### Fixed
+- Upgrading with `scripts/install.py` no longer leaves a `.bak` of a skill nobody edited.
+
 ## [0.2.0a1] - 2026-12-22
 
 A smaller Warren: less to read for every agent, and decisions that can neither hang nor be faked.

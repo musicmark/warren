@@ -22,7 +22,12 @@ def inst(tmp_path, monkeypatch):
 
     monkeypatch.setattr(mod, "install_program", fake_program)
     monkeypatch.setattr(mod.subprocess, "run", lambda *a, **k: mod.subprocess.CompletedProcess(a, 0, "wrn x", ""))
+    monkeypatch.setattr(mod.sys, "stdin", None)  # nobody to ask, also when pytest runs in a terminal with -s
     return mod
+
+
+def skills(home):
+    return sorted(p.relative_to(home).as_posix() for p in home.rglob("SKILL.md"))
 
 
 def test_foreign_wrn_is_refused_then_kept_with_force(inst, tmp_path, capsys):
@@ -56,6 +61,58 @@ def test_uninstall_removes_only_its_own_files(inst, tmp_path):
     assert not (tmp_path / ".local" / "bin" / inst.EXE).exists() and not inst.data_dir().exists()
     assert not (tmp_path / ".claude" / "skills" / "warren").exists()
     assert (tmp_path / ".claude" / "skills" / "other").is_dir()
+
+
+def test_choose_agents_and_change_your_mind(inst, tmp_path):
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".gemini" / "config").mkdir(parents=True)
+    assert inst.main(["--agents", "claude,nope"]) == 1 and not inst.data_dir().exists()
+    assert inst.main(["--agents", "Antigravity codex"]) == 0
+    assert skills(tmp_path) == [".agents/skills/warren/SKILL.md", ".gemini/config/skills/warren/SKILL.md"]
+    assert inst.main([]) == 0  # an upgrade keeps the choice
+    assert len(skills(tmp_path)) == 2
+    assert inst.main(["--agents", "claude,gemini"]) == 0  # Gemini CLI shares Codex's file
+    assert skills(tmp_path) == [".agents/skills/warren/SKILL.md", ".claude/skills/warren/SKILL.md"]
+    assert inst.main(["--agents", "none"]) == 0
+    assert skills(tmp_path) == [] and inst.main([]) == 0 and skills(tmp_path) == []
+
+
+def test_asks_in_a_terminal(inst, tmp_path, monkeypatch, capsys):
+    (tmp_path / ".claude").mkdir()
+    monkeypatch.setattr(inst.sys, "stdin", type("Tty", (), {"isatty": lambda self: True})())
+    answers = iter(["9", "2", ""])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    assert inst.main([]) == 0
+    out = capsys.readouterr().out
+    assert "1. [x] Claude Code" in out and "3. [ ] Codex  (not found" in out and "unknown agent '9'" in out
+    assert skills(tmp_path) == [".gemini/config/skills/warren/SKILL.md"]
+    assert inst.main([]) == 0 and "2. [x] Antigravity" in capsys.readouterr().out
+    assert skills(tmp_path) == [".gemini/config/skills/warren/SKILL.md"]
+
+
+def test_older_skill_is_replaced_without_a_backup(inst, tmp_path, monkeypatch):
+    (tmp_path / ".claude").mkdir()
+    assert inst.main([]) == 0
+    skill, record = tmp_path / ".claude/skills/warren/SKILL.md", inst.load_record()
+    skill.write_bytes(b"what the last version wrote")
+    record["skills"][str(skill)] = inst.digest(skill.read_bytes())
+    inst.save_record(record)
+    assert inst.main([]) == 0 and not skill.with_name("SKILL.md.bak").exists()
+    record = inst.load_record()
+    record["skills"] = list(record["skills"])  # the format of the first installer
+    del record["agents"]
+    inst.save_record(record)
+    assert inst.main([]) == 0 and inst.main(["--uninstall"]) == 0 and not skill.exists()
+
+
+def test_dropping_an_agent_removes_its_hook(inst, tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(inst.subprocess, "run", lambda cmd, **k: calls.append(cmd[1:]) or
+                        inst.subprocess.CompletedProcess(cmd, 0, "", ""))
+    assert inst.main(["--agents", "claude,agy", "--hooks"]) == 0
+    calls.clear()
+    assert inst.main(["--agents", "claude"]) == 0
+    assert ["hook-install", "--kind", "agy", "--remove"] in calls and inst.load_record()["hooks"] == ["claude"]
 
 
 def test_hooks_register_the_wrn_just_installed(inst, tmp_path, monkeypatch):
