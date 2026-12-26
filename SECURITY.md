@@ -12,7 +12,7 @@ Security fixes are made for the latest release of Warren. Please upgrade before 
 ## Reporting a vulnerability
 
 Please **do not open a public issue** for a security problem. Report it privately through
-[GitHub security advisories](https://github.com/musicmark/warren/security/advisories/new).
+[GitHub security advisories](https://github.com/myunya-moe/warren/security/advisories/new).
 
 Include what you found, how to reproduce it, which version and OS you used, and what an attacker
 could do with it. You should get a first answer within a week. Once a fix is released, the advisory

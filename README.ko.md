@@ -1,6 +1,6 @@
 # Warren
 
-[![CI](https://github.com/musicmark/warren/actions/workflows/ci.yml/badge.svg)](https://github.com/musicmark/warren/actions/workflows/ci.yml)
+[![CI](https://github.com/myunya-moe/warren/actions/workflows/ci.yml/badge.svg)](https://github.com/myunya-moe/warren/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](pyproject.toml)
@@ -86,7 +86,7 @@ Warren은 런타임 의존성이 없습니다. 가장 빠른 방법은 `wrn` 명
 Antigravity, Codex, Gemini CLI)의 스킬까지 설치합니다.
 
 ```bash
-git clone https://github.com/musicmark/warren
+git clone https://github.com/myunya-moe/warren
 cd warren
 python scripts/install.py              # 어떤 에이전트에 설치할지 물어봅니다. 훅까지 설치하려면 --hooks 추가
 python scripts/install.py --agents claude,agy    # 묻지 않고 바로 고르기 (all, none, codex, gemini)
@@ -99,12 +99,12 @@ python scripts/install.py --agents claude,agy    # 묻지 않고 바로 고르�
 
 ```bash
 # GitHub에서 격리 설치
-pipx install git+https://github.com/musicmark/warren
+pipx install git+https://github.com/myunya-moe/warren
 # 또는
-uv tool install git+https://github.com/musicmark/warren
+uv tool install git+https://github.com/myunya-moe/warren
 
 # 체크아웃에서
-git clone https://github.com/musicmark/warren && cd warren
+git clone https://github.com/myunya-moe/warren && cd warren
 pip install .
 
 # 설치 없이 파일을 바로 실행

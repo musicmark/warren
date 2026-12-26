@@ -7,7 +7,7 @@ Thanks for helping. Bug reports, fixes, docs and new agent integrations are all 
 Warren has no runtime dependencies. You only need Python 3.9 or newer and git.
 
 ```bash
-git clone https://github.com/musicmark/warren
+git clone https://github.com/myunya-moe/warren
 cd warren
 python -m pip install pytest      # the only tool the test suite needs
 python -m pytest -q               # run the tests
@@ -67,7 +67,7 @@ then what changed and why if it is not obvious.
 
 ## Reporting bugs and asking for features
 
-Use the [issue templates](https://github.com/musicmark/warren/issues/new/choose). For a bug,
+Use the [issue templates](https://github.com/myunya-moe/warren/issues/new/choose). For a bug,
 include your OS, Python version, `wrn --version`, the exact command and its full output.
 Security problems go through [SECURITY.md](SECURITY.md), not public issues.
 

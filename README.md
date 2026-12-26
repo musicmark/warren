@@ -1,6 +1,6 @@
 # Warren
 
-[![CI](https://github.com/musicmark/warren/actions/workflows/ci.yml/badge.svg)](https://github.com/musicmark/warren/actions/workflows/ci.yml)
+[![CI](https://github.com/myunya-moe/warren/actions/workflows/ci.yml/badge.svg)](https://github.com/myunya-moe/warren/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](pyproject.toml)
@@ -86,7 +86,7 @@ Warren has no runtime dependencies. The quickest way installs the `wrn` command 
 pick (Claude Code, Antigravity, Codex, Gemini CLI):
 
 ```bash
-git clone https://github.com/musicmark/warren
+git clone https://github.com/myunya-moe/warren
 cd warren
 python scripts/install.py              # asks which agents; add --hooks to install their hooks too
 python scripts/install.py --agents claude,agy    # or choose without being asked (all, none, codex, gemini)
@@ -99,12 +99,12 @@ Or install only the command:
 
 ```bash
 # isolated install from GitHub
-pipx install git+https://github.com/musicmark/warren
+pipx install git+https://github.com/myunya-moe/warren
 # or
-uv tool install git+https://github.com/musicmark/warren
+uv tool install git+https://github.com/myunya-moe/warren
 
 # from a checkout
-git clone https://github.com/musicmark/warren && cd warren
+git clone https://github.com/myunya-moe/warren && cd warren
 pip install .
 
 # or no install at all: run the file

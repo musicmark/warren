@@ -120,8 +120,8 @@ name keeps working (see "Compatibility" below).
 - Documentation: README in English and Korean (`README.ko.md`) with install, quick start and FAQ;
   `docs/commands.md` (generated from `--help`), `docs/architecture.md`, `docs/agents.md` and
   `docs/protocol.md`.
-- **Packaging**: installable with `pipx install git+https://github.com/musicmark/warren` or
-  `uv tool install git+https://github.com/musicmark/warren`, which provides the `wrn` and `ast`
+- **Packaging**: installable with `pipx install git+https://github.com/myunya-moe/warren` or
+  `uv tool install git+https://github.com/myunya-moe/warren`, which provides the `wrn` and `ast`
   commands. No runtime dependencies. `python warren.py ...` from a checkout keeps working.
 - Continuous integration on Linux, macOS and Windows with Python 3.9 and 3.13, plus a build and
   install smoke test.
@@ -173,6 +173,6 @@ name keeps working (see "Compatibility" below).
 - The `ast` command, `.ast/` tunnel folders, `AST_*` environment variables, existing CLI flags and
   JSON formats keep working.
 
-[Unreleased]: https://github.com/musicmark/warren/compare/v0.2.0a1...HEAD
-[0.2.0a1]: https://github.com/musicmark/warren/compare/v0.1.0a1...v0.2.0a1
-[0.1.0a1]: https://github.com/musicmark/warren/releases/tag/v0.1.0a1
+[Unreleased]: https://github.com/myunya-moe/warren/compare/v0.2.0a1...HEAD
+[0.2.0a1]: https://github.com/myunya-moe/warren/compare/v0.1.0a1...v0.2.0a1
+[0.1.0a1]: https://github.com/myunya-moe/warren/releases/tag/v0.1.0a1
