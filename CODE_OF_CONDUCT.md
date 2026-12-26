@@ -13,7 +13,7 @@ information are not accepted. Content that breaks these rules may be edited or r
 who keep breaking them may be blocked from the project.
 
 To report a problem, open a private
-[security advisory](https://github.com/musicmark/warren/security/advisories/new) addressed to the
+[security advisory](https://github.com/myunya-moe/warren/security/advisories/new) addressed to the
 maintainers, or contact a maintainer directly. Reports are handled confidentially.
 
 This code is adapted in spirit from the

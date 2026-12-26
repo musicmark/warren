@@ -167,7 +167,7 @@ A debate stores a list of **revisions** (proposals) and one **stance** per parti
 it refers to. It is agreed when every present participant's stance is `agree` *for the latest revision* and at least one of them
 is not its author. `propose` adds a
 revision, so every earlier stance becomes outdated and everyone has to speak again. Agreement is appended to
-`DECISIONS.md`. While a debate is open, its participants cannot `leave`.
+`DECISIONS.md`: the latest revision, and separately what was said when agreeing. While a debate is open, its participants cannot `leave`.
 
 ## Staleness
 
@@ -176,9 +176,12 @@ older than `stale_minutes` (default 120) as stale, unless they are currently wai
 released, its claimed or blocked tasks go back to `open`, it leaves the floor queue and every open debate (which
 may complete a consensus). Any later command by that agent clears the flag.
 
-**Absence** is shorter and only about agents that others wait for. One that owes a vote or a stance, or holds a task or file
-that somebody else was refused, and has done nothing for half of `absent_minutes` (default 10) gets a ping; after `absent_minutes` more it is marked absent and the poll
-or debate goes on without it. Its tasks reopen, its locks end, and new polls and debates start without it. Any activity (a command, a hooked tool call, `wrn busy`) counts as being there, and an
+**Absence** is shorter and only about agents that others wait for. One that owes a vote, a stance or a review, holds a task or file
+that somebody else was refused, holds a task while somebody who wrote to it alone sits in `wrn wait`, or has the floor while
+others queue, and has done nothing for half of `absent_minutes` (default 10) gets a ping; after `absent_minutes` more it is
+marked absent and the poll, debate or review goes on without it. Its tasks reopen, its locks end, and new polls, debates and
+reviews start without it. A review that no present reviewer is left for waits, and its author is told to ask somebody else.
+Every `wrn wait`, the file watcher and the poll and debate commands look for this. Any activity (a command, a hooked tool call, `wrn busy`) counts as being there, and an
 absent agent can still answer while the item is open.
 
 ## Hooks
@@ -188,6 +191,8 @@ and registers a command like `wrn hook --kind codex --event pre`. A hook:
 
 - finds the tunnel from the event's `cwd`, identifies the agent (session id, else worktree folder, else the only
   live agent of that kind), and appends one record to `activity/<agent>.jsonl`;
+- tells Claude Code subagents apart, which all carry the session id of their lead: the first `wrn` call in which one names
+  itself (`join`, `--from`, `--for`, `WARREN_AGENT`) ties its `agent_id` to that agent;
 - on a *pre* edit/write event, works out the text after the edit and refuses the call if lines that another agent wrote
   would be gone or changed, else records the changed lines as this agent's. Lines are found by their text, not their number,
   so edits above them do not matter. If the tool's input cannot be followed, the whole file counts. A claim ends when the

@@ -11,8 +11,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `scripts/install.py` asks which agents to set up (Claude Code, Antigravity, Codex, Gemini CLI), or takes
   `--agents claude,agy`. Run it again to change the choice.
 - A skill for Codex and Gemini CLI (`skill/agents/SKILL.md`).
+- `wrn poll vote ... --against <option>`: evidence that an option does harm. If that option wins, the poll becomes a debate
+  instead of a decision.
+- **A question for the user no longer stops the work.** `wrn ask "<question>" --to user` has the other agents answer it from three
+  sides: what the user wants, the smallest solution that does it, and what the project is for. Whoever asked decides
+  (`wrn resolve <id> --body ...`) and goes on; the user is asked afterwards and can overrule it. What cannot be undone, costs money,
+  goes public or needs the user's permission still waits. Claude Code's question dialog, and ending a turn with a question while
+  tasks are open, are turned back once; asking again goes through. When Claude stops, and when a done debate is agreed, it is
+  reminded to ask the user about what was decided.
+- Subagents that share one Claude Code session are told apart once they name themselves in a `wrn` call: their edits are
+  locked and recorded under their own name, and the hook brings each its own mail.
+- `wrn lock add <folder>` covers the files inside, and patterns such as `src/*.py` work in PowerShell and cmd too.
+- `wrn lock list` and the notice about a shared file say which lines each agent holds.
+- `wrn who` works as `wrn agents`, and commands that only show something accept `--from <name>`.
+
+### Changed
+- After a second tie, or with fewer than two votes, the author of a poll picks and the user is asked afterwards. It used to wait for the user.
+- A vanished agent no longer holds up reviews. A silent reviewer is asked, then marked absent; the others' approvals count,
+  and if nobody is left the author is told to ask somebody else.
+- A task whose owner went silent is also freed when somebody wrote to the owner and sits in `wrn wait`, not only after a refused
+  `task claim`. A refused claim says what happens next.
+- `wrn task next` first lists the polls, debates and reviews that wait for your answer.
+- `wrn task update --status done` is refused while a review of that task is pending. A new review request for a task replaces
+  the older one, and a finished task cannot be sent to review again.
+- `wrn debate agree` is refused once if there is a newer proposal you have not read; it prints the text.
+- The rules ask again for what 0.2 had dropped: reviews by another agent, splitting work so that everyone can work at once,
+  and full context in tasks and messages (instead of "short English"). Still under 3 KB with the skill. Unedited
+  `PROTOCOL.md` files from 0.2.0a1 are replaced.
+- Agents are told that agreeing in a debate accepts the text as written, and that changes need `debate propose`.
 
 ### Fixed
+- The background watcher never looked for silent agents, so nothing was freed unless some agent was in `wrn wait`.
+- The watcher could take git's index lock and make an agent's `git commit` fail.
+- `wrn wait` ends when the Claude session that started it has ended. It used to keep the dead agent "alive" and swallow its mail.
+- After `/clear` or a crash, the same Claude can take its agent name back at once.
+- A waiting task no longer opens for an owner who has left, and a review whose author has left no longer strands its task.
+- `wrn say` also reaches agents that were quiet for long, and `wrn send` says so when a recipient is away.
+- An agent that has the floor and goes silent is passed over.
+- Text files saved as UTF-16 (`>` in Windows PowerShell) work with `--file`; odd values in `config.json` cause a warning, not a crash.
+- `DECISIONS.md` no longer loses what agents said when they agreed; it is recorded apart from the agreed text.
 - Upgrading with `scripts/install.py` no longer leaves a `.bak` of a skill nobody edited.
 
 ## [0.2.0a1] - 2026-12-22
@@ -83,8 +120,8 @@ name keeps working (see "Compatibility" below).
 - Documentation: README in English and Korean (`README.ko.md`) with install, quick start and FAQ;
   `docs/commands.md` (generated from `--help`), `docs/architecture.md`, `docs/agents.md` and
   `docs/protocol.md`.
-- **Packaging**: installable with `pipx install git+https://github.com/musicmark/warren` or
-  `uv tool install git+https://github.com/musicmark/warren`, which provides the `wrn` and `ast`
+- **Packaging**: installable with `pipx install git+https://github.com/myunya-moe/warren` or
+  `uv tool install git+https://github.com/myunya-moe/warren`, which provides the `wrn` and `ast`
   commands. No runtime dependencies. `python warren.py ...` from a checkout keeps working.
 - Continuous integration on Linux, macOS and Windows with Python 3.9 and 3.13, plus a build and
   install smoke test.
@@ -136,6 +173,6 @@ name keeps working (see "Compatibility" below).
 - The `ast` command, `.ast/` tunnel folders, `AST_*` environment variables, existing CLI flags and
   JSON formats keep working.
 
-[Unreleased]: https://github.com/musicmark/warren/compare/v0.2.0a1...HEAD
-[0.2.0a1]: https://github.com/musicmark/warren/compare/v0.1.0a1...v0.2.0a1
-[0.1.0a1]: https://github.com/musicmark/warren/releases/tag/v0.1.0a1
+[Unreleased]: https://github.com/myunya-moe/warren/compare/v0.2.0a1...HEAD
+[0.2.0a1]: https://github.com/myunya-moe/warren/compare/v0.1.0a1...v0.2.0a1
+[0.1.0a1]: https://github.com/myunya-moe/warren/releases/tag/v0.1.0a1

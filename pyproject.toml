@@ -36,10 +36,10 @@ dependencies = []
 test = ["pytest>=7"]
 
 [project.urls]
-Homepage = "https://github.com/musicmark/warren"
-Source = "https://github.com/musicmark/warren"
-Issues = "https://github.com/musicmark/warren/issues"
-Changelog = "https://github.com/musicmark/warren/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/myunya-moe/warren"
+Source = "https://github.com/myunya-moe/warren"
+Issues = "https://github.com/myunya-moe/warren/issues"
+Changelog = "https://github.com/myunya-moe/warren/blob/main/CHANGELOG.md"
 
 [project.scripts]
 wrn = "warren:main"

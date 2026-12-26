@@ -181,8 +181,8 @@ APP_TEXT: dict[str, dict] = {
         "no.debates": "No debates", "no.questions": "No questions", "no.polls": "No polls", "no.reviews": "No reviews",
         "d.open": "open", "d.agreed": "agreed", "d.type.done": "end session", "d.rev": "proposal {n}",
         "s.agree": "agrees", "s.object": "objects", "s.pending": "pending", "s.absent": "absent",
-        "q.open": "open", "q.resolved": "resolved", "q.answers": "{n} answers",
-        "poll.open": "open", "poll.decided": "decided", "poll.votes": "{n}/{m} voted",
+        "q.open": "open", "q.resolved": "resolved", "q.decided": "decided for you, please confirm", "q.you": "you: ", "q.answers": "{n} answers",
+        "poll.open": "open", "poll.decided": "decided", "poll.moved": "in debate D{id}", "poll.votes": "{n}/{m} voted",
         "f.agent": "All agents", "f.tool": "All tools", "f.src": "All sources", "f.blocked": "Blocked only",
         "th.time": "Time", "th.agent": "Agent", "th.src": "Source", "th.tool": "Tool", "th.detail": "Detail",
         "th.result": "Result", "th.file": "File", "th.owner": "Owner", "th.note": "Note", "th.who": "Who",
@@ -231,8 +231,8 @@ APP_TEXT: dict[str, dict] = {
         "no.debates": "토론 없음", "no.questions": "질문 없음", "no.polls": "투표 없음", "no.reviews": "리뷰 없음",
         "d.open": "진행 중", "d.agreed": "합의됨", "d.type.done": "종료 합의", "d.rev": "안 {n}",
         "s.agree": "동의", "s.object": "반대", "s.pending": "대기", "s.absent": "불참",
-        "q.open": "열림", "q.resolved": "해결", "q.answers": "답변 {n}",
-        "poll.open": "진행 중", "poll.decided": "확정", "poll.votes": "{n}/{m}명",
+        "q.open": "열림", "q.resolved": "해결", "q.decided": "먼저 처리함 · 확인해 주세요", "q.you": "사용자: ", "q.answers": "답변 {n}",
+        "poll.open": "진행 중", "poll.decided": "확정", "poll.moved": "토론 D{id}에서 진행", "poll.votes": "{n}/{m}명",
         "f.agent": "모든 에이전트", "f.tool": "모든 도구", "f.src": "모든 출처", "f.blocked": "차단만",
         "th.time": "시각", "th.agent": "에이전트", "th.src": "출처", "th.tool": "도구", "th.detail": "내용",
         "th.result": "결과", "th.file": "파일", "th.owner": "주인", "th.note": "메모", "th.who": "누가",
@@ -507,7 +507,7 @@ function renderSide(){$('proj').textContent=S.project;$('proj').title=S.tunnel;$
  $('unkLine').textContent=S.unknown?tr('unknown',{n:S.unknown}):'';
  const ib=$('inboxBtn');ib.textContent=inboxOnly?tr('inbox.back'):tr('inbox')+(S.inbox.length?' '+S.inbox.length:'');ib.classList.toggle('has',!!S.inbox.length&&!inboxOnly)}
 function renderCounts(){$('nChat').textContent=S.messages.length||'';$('nTasks').textContent=S.tasks.filter(t=>t.status!=='done').length||'';
- $('nTalk').textContent=S.debates.filter(d=>d.status==='open').length+S.questions.filter(q=>q.status==='open').length+S.polls.filter(p=>p.status==='open').length+S.reviews.filter(r=>r.status==='pending').length||'';
+ $('nTalk').textContent=S.debates.filter(d=>d.status==='open').length+S.questions.filter(q=>q.status!=='resolved').length+S.polls.filter(p=>p.status==='open').length+S.reviews.filter(r=>r.status==='pending').length||'';
  $('nAct').textContent=S.activity.length||'';$('nFiles').textContent=Object.keys(S.locks).length||''}
 /* chat: append-only while the view mode is unchanged, so existing bubbles never redraw */
 const chat={mode:null,ids:[],lastDay:null};
@@ -548,9 +548,10 @@ function renderTalk(){patch($('v-talk'),[S.debates,S.questions,S.polls,S.reviews
    h('div',{class:'x'},d.status==='open'?d.current:(d.outcome||d.current)),
    h('div',{class:'m'},(d.participants||[]).map(n=>{const s=stance(d,n);return h('span',{class:'st '+s},n+' · '+tr('s.'+s))})))),
   sec(tr('questions'),[...S.questions].reverse(),tr('no.questions'),q=>h('div',{class:'card'},h('div',{class:'t'},`Q${q.id} ${q.title}`),
-   h('div',{class:'m'},h('span',{class:'tag '+(q.status==='open'?'warn':'ok')},tr(q.status==='open'?'q.open':'q.resolved')),h('span',{class:'tag'},tr('q.answers',{n:(q.posts||[]).length})),q.by?h('span',{class:'tag info'},q.by):null))),
+   h('div',{class:'m'},h('span',{class:'tag '+(q.status==='resolved'?'ok':'warn')},tr('q.'+q.status)),h('span',{class:'tag'},tr('q.answers',{n:(q.posts||[]).length})),q.by?h('span',{class:'tag info'},q.by):null),
+   q.decision?h('div',{class:'x'},q.decision):null,q.user_said?h('div',{class:'x'},tr('q.you')+q.user_said):null)),
   sec(tr('polls'),[...S.polls].reverse(),tr('no.polls'),p=>{const votes=Object.values(p.votes||{});const tot=Math.max(1,votes.length);
-   return h('div',{class:'card'},h('div',{class:'t'},`P${p.id} ${p.title}`),h('div',{class:'m'},h('span',{class:'tag '+(p.status==='open'?'warn':'ok')},p.status==='open'?tr('poll.open'):tr('poll.decided')+(p.decision?': '+p.decision:'')),
+   return h('div',{class:'card'},h('div',{class:'t'},`P${p.id} ${p.title}`),h('div',{class:'m'},h('span',{class:'tag '+(p.status==='open'?'warn':'ok')},p.status==='open'?tr('poll.open'):p.status==='moved'?tr('poll.moved',{id:p.debate}):tr('poll.decided')+(p.decision?': '+p.decision:'')),
     h('span',{class:'tag'},tr('poll.votes',{n:votes.length,m:(p.voters||[]).length}))),
     (p.runoff||p.options||[]).map(o=>{const c=votes.filter(x=>x===o).length;return h('div',{class:'x'},`${o} — ${c}`,h('div',{class:'track'},h('div',{class:'bar',style:`width:${Math.round(c/tot*100)}%`})))}))}),
   sec(tr('reviews'),[...S.reviews].reverse(),tr('no.reviews'),r=>h('div',{class:'card'},h('div',{class:'t'},`R${r.id} ${r.by||''} → ${(r.reviewers||[]).join(', ')}`),

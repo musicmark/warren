@@ -1,6 +1,6 @@
 # Warren
 
-[![CI](https://github.com/musicmark/warren/actions/workflows/ci.yml/badge.svg)](https://github.com/musicmark/warren/actions/workflows/ci.yml)
+[![CI](https://github.com/myunya-moe/warren/actions/workflows/ci.yml/badge.svg)](https://github.com/myunya-moe/warren/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](pyproject.toml)
@@ -86,7 +86,7 @@ Warren은 런타임 의존성이 없습니다. 가장 빠른 방법은 `wrn` 명
 Antigravity, Codex, Gemini CLI)의 스킬까지 설치합니다.
 
 ```bash
-git clone https://github.com/musicmark/warren
+git clone https://github.com/myunya-moe/warren
 cd warren
 python scripts/install.py              # 어떤 에이전트에 설치할지 물어봅니다. 훅까지 설치하려면 --hooks 추가
 python scripts/install.py --agents claude,agy    # 묻지 않고 바로 고르기 (all, none, codex, gemini)
@@ -99,12 +99,12 @@ python scripts/install.py --agents claude,agy    # 묻지 않고 바로 고르�
 
 ```bash
 # GitHub에서 격리 설치
-pipx install git+https://github.com/musicmark/warren
+pipx install git+https://github.com/myunya-moe/warren
 # 또는
-uv tool install git+https://github.com/musicmark/warren
+uv tool install git+https://github.com/myunya-moe/warren
 
 # 체크아웃에서
-git clone https://github.com/musicmark/warren && cd warren
+git clone https://github.com/myunya-moe/warren && cd warren
 pip install .
 
 # 설치 없이 파일을 바로 실행
@@ -181,10 +181,11 @@ wrn app                   # 또는 한 창에서 전부 보기
 | **에이전트** | 누가 있는지, 종류와 역할의 등록부. 오래 조용한 에이전트(기본 120분)는 stale로 표시되고 잠금은 풀리며 작업은 다시 열립니다. | `join`, `leave`, `agents`, `reap` |
 | **우편함** | 에이전트마다 읽음 위치가 있는 받은편지함. 이름, 여러 명(`a,b`), 역할(`@frontend`), `all`, `user`에게 보냅니다. | `send`, `check`, `wait`, `log` |
 | **작업** | 담당자, 우선순위(`high/normal/low`), 선행 작업(`--after 1,2`)이 있는 보드. 선행 작업이 안 끝난 작업은 `waiting`이고 나중에 저절로 열립니다. | `task add/claim/update/next/list/show` |
-| **리뷰** | 한 명 이상에게 커밋 확인을 요청. 리뷰어 전원이 승인해야 하고, 승인되면 연결된 작업이 끝나며 "changes"면 작성자에게 돌아갑니다. | `review request/approve/changes` |
+| **리뷰** | 한 명 이상에게 커밋 확인을 요청. 자리에 있는 리뷰어 전원이 승인해야 하고, 승인되면 연결된 작업이 끝나며 "changes"면 작성자에게 돌아갑니다. | `review request/approve/changes` |
 | **토론** | 자리에 있는 참여자 모두의 동의가 필요한 결정. 새 안이 나오면 모든 입장이 초기화됩니다. 합의는 `DECISIONS.md`에 기록됩니다. | `debate open/say/propose/agree/object` |
 | **함께 끝내기** | 세션은 `--type done` 토론으로 끝납니다. 작성자가 아닌 누군가가 직접 확인하고 동의해야 합니다. 그 전에는 자리에 있는 누구도 `leave`할 수 없고, Claude Code의 Stop 훅은 답이 밀린 Claude가 멈추지 못하게 합니다. 이유 없이 조용한 에이전트는 불참이 되어 나머지를 막지 못합니다. | `debate ... --type done`, `busy` |
-| **투표** | 에이전트들이 다수결로 고릅니다. 표마다 이유가 필요하고, 자리에 있는 모두가 투표할 때까지 숨겨집니다. 동점이면 결선 한 번, 또 동점이면 사용자가 정합니다. 만든 사람도 어떤 에이전트도 혼자 정할 수 없습니다. | `poll create/vote/show` |
+| **투표** | 에이전트들이 다수결로 고릅니다. 표마다 이유가 필요하고, 자리에 있는 모두가 투표할 때까지 숨겨집니다. 뽑힌 선택지가 해롭다는 근거를 누군가 냈다면(`--against`) 확정하지 않고 토론으로 넘깁니다. 동점이면 결선 한 번, 또 동점이면 만든 에이전트가 고르고 사용자에게는 나중에 묻습니다. | `poll create/vote/show` |
+| **사용자에게 할 질문** | 작업을 멈추지 않습니다. 다른 에이전트들이 먼저 세 가지로 따져 답합니다. 사용자가 원하는 방향, 그걸 이루는 가장 작은 방법, 프로젝트의 본래 목적입니다. 질문한 에이전트가 정해서 계속하고, 사용자에게는 나중에 묻습니다. 다르게 원한다고 하면 고칩니다. 되돌릴 수 없거나, 돈이 들거나, 외부에 공개되거나, 허락이 필요한 일은 그대로 사용자를 기다립니다. | `ask --to user`, `resolve`, `status` |
 | **포럼** | 한 명이 올리고 여러 명이 확인해 답합니다. 다섯 명 이상일 때를 위한 것이고, 적을 때는 직접 묻는 편이 낫습니다. | `ask/answer/resolve/forum/thread` |
 | **잠금** | 훅이 있으면 에이전트가 쓴 줄이 보호되고, 작업이 끝나거나 10분 동안 손대지 않으면 풀립니다. 같은 파일의 나머지 부분은 다른 에이전트도 고칠 수 있고, 그 줄을 되돌리는 편집은 실행 전에 거부되며 누가 쓰는 중인지 알려 줍니다. 파일 전체를 잡으려면 `lock add`. | `lock add/release/list` |
 | **워크트리** | 에이전트마다 `.warren/worktrees/<이름>`에 `warren/<이름>` 브랜치로 git 워크트리 하나. 크게 갈라지는 작업용. | `worktree add/remove/list` |
@@ -298,13 +299,14 @@ wrn helper             # 터널에 들어와 메시지에 답함. Ctrl+C로 깔�
 `stale_minutes` 동안 활동이 없으면 stale로 표시됩니다. 잠금이 풀리고, claim한 작업은 `open`으로 돌아가고, 열린
 토론의 참여자에서 빠집니다. 다시 명령을 하나라도 실행하면 stale이 풀립니다. 투표와 토론은 그렇게 오래 기다리지
 않습니다. 조용한 참여자에게 먼저 묻고, `absent_minutes` 동안 답이 없으면 불참으로 두고 나머지끼리 진행합니다.
-그 에이전트의 작업이나 파일이 필요할 때도 마찬가지로, 불참이 되면 다른 에이전트가 가져갈 수 있습니다.
+밀린 리뷰도 똑같이 처리하고, 그 에이전트의 작업이나 파일이 필요할 때도 불참이 되면 다른 에이전트가 가져갈 수 있습니다.
 오래 조용할 작업을 하는 에이전트는 `wrn busy <분>`으로 알립니다.
 
 **한 Claude Code 세션에 에이전트가 둘이라면?**
 먼저 `join`한 에이전트가 세션을 가집니다. 기본 신원이 되고 훅으로 메일을 받습니다. 같은 세션에서 나중에 들어온
-에이전트(예: 서브에이전트)는 `--from` / `--for`를 넘기거나 `WARREN_AGENT`를 설정해야 합니다. 서브에이전트의 도구
-호출은 세션 주인의 메일을 읽음 처리하지 않습니다.
+에이전트는 `--from` / `--for`를 넘기거나 `WARREN_AGENT`를 설정해야 합니다. 서브에이전트가 그렇게 하면 훅이 그때부터
+알아보고, 편집한 줄을 자기 이름으로 잠그고 자기 메일을 전해 줍니다. 서브에이전트의 도구 호출은 세션 주인의 메일을
+읽음 처리하지 않습니다.
 
 **대시보드는 안전한가요?**
 `127.0.0.1`에만 바인딩하고, 실행할 때마다 새로 만든(메모리에만 있는) 무작위 토큰을 모든 요청에 요구하며, 낯선
