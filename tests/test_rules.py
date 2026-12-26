@@ -16,6 +16,12 @@ def test_rules_and_skill_fit_in_3_kb() -> None:
     assert all(len(text) <= 520 for text in W.TOPICS.values()), {k: len(v) for k, v in W.TOPICS.items() if len(v) > 520}
 
 
+def test_rules_introduce_what_nobody_would_start_otherwise() -> None:
+    """Topics are explained to whoever receives such a message, so the rules must tell somebody to send the first one."""
+    for start in ("wrn review request", "wrn task add", "wrn poll create", "wrn debate open", "propose"):
+        assert start in W.RULES_MD, start
+
+
 def test_every_topic_is_findable_and_names_real_commands() -> None:
     subs = next(a for a in W.build_parser()._actions if a.__class__.__name__ == "_SubParsersAction").choices
     import re
@@ -62,6 +68,17 @@ def test_done_needs_what_was_checked(proj: Path) -> None:
     r = wrn(proj, "task", "update", "1", "--status", "done", "--for", "gemini")
     assert r.returncode == 2 and "--note" in r.stderr
     assert wrn(proj, "task", "update", "1", "--status", "done", "--for", "user").returncode == 0
+
+
+def test_unedited_0_2_rules_are_replaced() -> None:
+    src = subprocess.run(["git", "show", "v0.2.0a1:warren.py"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+    if src.returncode:
+        pytest.skip("needs the v0.2.0a1 tag")
+    import ast
+    old = next(n.value.value for n in ast.parse(src.stdout).body
+               if isinstance(n, ast.Assign) and n.targets[0].id == "RULES_MD" and isinstance(n.value, ast.Constant))
+    topics = next(n.value for n in ast.parse(src.stdout).body if isinstance(n, ast.AnnAssign) and n.target.id == "TOPICS")
+    assert W._stock_rules(old.replace("{topics}", ", ".join(k.value for k in topics.keys))) and not W._stock_rules(W.RULES_MD)
 
 
 @pytest.mark.parametrize("name", ["RULES_MD_KO", "RULES_MD_EN"])

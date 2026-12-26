@@ -58,7 +58,7 @@ def test_different_parts_of_a_file_at_the_same_time(team: Path) -> None:
     assert edit(team, "ann", "return 10  # ann", "return 12  # ann") == ""  # her own line
     assert sum("cli.py" in m["body"] for m in box(team, "bob")) == 1  # told once that ann is in there too
     out = wrn(team, "lock", "list").stdout
-    assert "ann, bob" in out and "(auto)" in out
+    assert "ann (" in out and "bob (" in out and "(auto)" in out  # each with the lines it holds
 
 
 def test_whole_file_write_must_keep_the_others_lines(team: Path) -> None:

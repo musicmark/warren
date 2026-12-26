@@ -124,7 +124,7 @@ When needed:
   agents        list registered agents
   reap          mark silent agents stale and free what they hold
   watch         background file watcher that records which files change (started by `join`)
-  help          explain a topic or command: poll, debate, review, forum, floor, lock, worktree, wait, graph, activity, progress
+  help          explain a topic or command: poll, debate, review, ask, forum, floor, lock, worktree, wait, graph, activity, progress
 
 Extensions:
   graph         shared code graph: symbols, callers, impact, cross-agent conflicts (.warren/graph.db)
@@ -665,7 +665,7 @@ options:
 ```text
 usage: wrn ask [-h] [--dir DIR] [--from ME] [--body BODY] [--file BODY_FILE] [--to TO] title
 
-Post a question to the forum (Q&A everyone can answer).
+Post a question to the forum (Q&A everyone can answer). With `--to user` it is a question for the user that does not stop the work: the other agents answer it, the asker decides, and the user is asked afterwards.
 
 positional arguments:
   title
@@ -678,10 +678,12 @@ options:
                         Claude Code / Antigravity session)
   --body BODY           text (use '-' for stdin)
   --file BODY_FILE
-  --to TO
+  --to TO               all (default), names, or user: the other agents answer, you decide and go
+                        on, the user is asked afterwards
 
 examples:
   wrn ask "Which DB?" --from claude1 --body "pg or sqlite"
+  wrn ask "Drop support for old files?" --to user --from claude1 --body "yes: simpler; no: 40 lines. I would keep it"
 ```
 
 ## `wrn answer`
@@ -710,9 +712,11 @@ examples:
 ## `wrn resolve`
 
 ```text
-usage: wrn resolve [-h] [--dir DIR] [--from ME] [--accept ACCEPT] id
+usage: wrn resolve [-h] [--dir DIR] [--from ME] [--accept ACCEPT] [--body BODY] [--file BODY_FILE]
+                   [--user WORDS]
+                   id
 
-Mark a question resolved (author or user), optionally accepting an answer.
+Mark a question resolved (author or user), optionally accepting an answer. A question asked with `--to user` needs the decision (--body or --accept); --user passes on what the user said later.
 
 positional arguments:
   id
@@ -723,10 +727,15 @@ options:
   --from, --for, --me ME
                         your agent name (default $WARREN_AGENT or the agent that joined from this
                         Claude Code / Antigravity session)
-  --accept ACCEPT
+  --accept ACCEPT       number of the answer you go with
+  --body BODY           text (use '-' for stdin)
+  --file BODY_FILE
+  --user WORDS          pass on what the user said about a question asked with --to user
 
 examples:
   wrn resolve 2 --from claude1 --accept 1
+  wrn resolve 3 --from claude1 --body "keep it: smallest change, one flag to undo"
+  wrn resolve 3 --from claude1 --user "fine, keep it"
 ```
 
 ## `wrn forum`
@@ -769,7 +778,7 @@ examples:
 ```text
 usage: wrn poll [-h] [--dir DIR] {create,vote,decide,list,show} ...
 
-Choose between options. Everyone votes with a reason, and the majority decides once all present agents have voted. A tie goes to one run-off; after a second tie the user decides.
+Choose between options. Everyone votes with a reason, and the majority decides once all present agents have voted. A tie goes to one run-off; after a second tie the author picks and the user is asked afterwards. If somebody reported the winner with `--against`, the poll becomes a debate instead.
 
 positional arguments:
   {create,vote,decide,list,show}
@@ -781,6 +790,7 @@ options:
 examples:
   wrn poll create "Name?" --options a,b,c --from claude1
   wrn poll vote 1 b --from gemini1 --body "shorter, not taken"
+  wrn poll vote 1 b --from codex1 --against c --body "c breaks the Windows build: tried it"
   wrn poll show 1
 ```
 
@@ -805,7 +815,9 @@ options:
 ### `wrn poll vote`
 
 ```text
-usage: wrn poll vote [-h] [--dir DIR] [--from ME] [--body BODY] [--file BODY_FILE] id option
+usage: wrn poll vote [-h] [--dir DIR] [--from ME] [--body BODY] [--file BODY_FILE]
+                     [--against OPTIONS]
+                     id option
 
 positional arguments:
   id
@@ -819,6 +831,8 @@ options:
                         Claude Code / Antigravity session)
   --body BODY           text (use '-' for stdin)
   --file BODY_FILE
+  --against OPTIONS     options (comma separated) that would do harm, with the evidence in --body:
+                        if one wins, it is debated instead
 ```
 
 ### `wrn poll decide`

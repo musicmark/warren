@@ -154,6 +154,8 @@ def test_debate_needs_unanimous_agreement_and_blocks_leaving(proj: Path) -> None
     assert wrn(proj, "debate", "propose", "1", "--from", "gemini", "--body", "R1~R3 완료, e2e 통과").returncode == 0
     d = json.loads((proj / ".warren" / "debates" / "1.json").read_text(encoding="utf-8"))
     assert list(d["stances"]) == ["gemini"]  # new revision reset everyone else
+    for n in ("claude", "codex"):
+        wrn(proj, "check", "--for", n)  # reads the new text
     wrn(proj, "debate", "agree", "1", "--from", "claude")
     assert json.loads((proj / ".warren" / "debates" / "1.json").read_text(encoding="utf-8"))["status"] == "open"
     wrn(proj, "debate", "agree", "1", "--from", "codex", "--body", "e2e 로그 확인함")

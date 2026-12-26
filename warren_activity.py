@@ -595,8 +595,10 @@ def parse_event(ev: dict, kind: str, event_arg: str | None) -> dict:
             "id": _get(ev, "tool_use_id", "toolUseId", "toolCallId", "tool_call_id", "callID", "execution_id")}
 
 
-def identify(root: Path, kind: str, session: str | None, cwd: str) -> str | None:
+def identify(root: Path, kind: str, session: str | None, cwd: str, sub: str | None = None) -> str | None:
     agents = W._agents(root)
+    if kind == "claude" and (hit := W._hook_agent(root, session, sub)):
+        return hit
     if session:  # first binding owns a shared session (see W._session_agents)
         if hit := (W._session_agent(root, session) or W._session_agent(root, f"agy:{session}")):
             return hit
@@ -645,7 +647,10 @@ def _handle(stdin_text: str, kind: str, event_arg: str | None) -> tuple[str | No
     root = W._find_tunnel(Path(e["cwd"]))
     if root is None:
         return _allow_reply(kind, e["phase"])
-    agent = identify(root, kind, e["session"], e["cwd"])
+    sub = str(ev["agent_id"]) if kind == "claude" and ev.get("agent_id") else None
+    if sub and e["tool"] == "shell":
+        W._learn_subagent(root, e["session"], sub, _command(e["input"]) or "")
+    agent = identify(root, kind, e["session"], e["cwd"], sub)
     if agent is None and kind == "claude":
         return _allow_reply(kind, e["phase"])
     files = list(dict.fromkeys(_rel(root, e["cwd"], f) for f in _raw_files(e["input"])))[:20]
@@ -943,7 +948,8 @@ def _snapshot(base: Path) -> tuple[dict[str, object], dict[str, str]]:
     snap: dict[str, object] = {}
     codes: dict[str, str] = {}
     if _git_ok(base):
-        r = subprocess.run(["git", "-C", str(base), "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        # --no-optional-locks: otherwise it holds .git/index.lock for a moment, and an agent's `git commit` fails just then
+        r = subprocess.run(["git", "--no-optional-locks", "-C", str(base), "status", "--porcelain=v1", "-z", "--untracked-files=all"],
                            capture_output=True, check=False, **NO_WINDOW)
         if r.returncode == 0:
             parts = r.stdout.decode("utf-8", errors="replace").split("\0")
@@ -989,7 +995,7 @@ def _diff(prev: dict, cur: dict, base: Path, git: bool) -> list[str]:
 def _numstat(base: Path, files: list[str], codes: dict[str, str]) -> dict[str, str]:
     out: dict[str, str] = {}
     if _git_ok(base) and files:
-        r = subprocess.run(["git", "-C", str(base), "diff", "--numstat", "HEAD", "--", *files[:50]],
+        r = subprocess.run(["git", "--no-optional-locks", "-C", str(base), "diff", "--numstat", "HEAD", "--", *files[:50]],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
                            **NO_WINDOW)
         for line in r.stdout.splitlines():
@@ -1075,7 +1081,7 @@ def watch_run(root: Path) -> int:
     except OSError:
         pass
     W._write_text(d / "watch.pid", str(os.getpid()))  # informational only: liveness is the flock on watch.lock
-    prune(root, int(W._config(root).get("activity_days", KEEP_DAYS)))
+    prune(root, int(W._config_num(root, "activity_days", KEEP_DAYS)))
     project = root.parent
     snaps: dict[Path, dict] = {}
     recent = _Recent(root)
@@ -1087,11 +1093,12 @@ def watch_run(root: Path) -> int:
                 break
             try:
                 idle_since = _watch_tick(root, project, snaps, recent, idle_since)
-            except _StopWatch:
-                break
                 if time.time() - swept >= SWEEP_SEC:  # nobody else may be running wrn when every agent went quiet
                     swept = time.time()
+                    W._reap(root)
                     W._sweep(root)
+            except _StopWatch:
+                break
             except Exception as e:  # one bad pass (vanished folder, busy tunnel, odd file) must not kill the watcher
                 W._warn_once(f"watch:{type(e).__name__}", f"watch: {type(e).__name__}: {e}")
             time.sleep(POLL_SEC)
@@ -1138,7 +1145,7 @@ def _watch_tick(root: Path, project: Path, snaps: dict, recent, idle_since: floa
         by_agent: dict[str, list[str]] = {}
         for rel in changed:
             who = owner or recent.who(rel, locks)
-            held = [] if owner else W._holders(locks.get(rel))
+            held = [] if owner else W._held_by(locks, rel)
             if held and who in agents and who not in held and time.time() - recent.told.get((rel, who), 0) > 600:
                 recent.told[(rel, who)] = time.time()  # an agent without a hook (or a script) got past the lock
                 W._notify(root, "warren", [*held, who], W._t("lock.changed", path=rel, owner=", ".join(held), by=who))

@@ -181,10 +181,11 @@ That's it. When the agents think they are finished, one opens a `--type done` de
 | **Agents** | A registry of who is here, their kind and role. Silent agents (default 120 min) are marked stale: their locks are freed, their tasks reopened. | `join`, `leave`, `agents`, `reap` |
 | **Mailbox** | Per-agent inbox with a read cursor. Send to a name, several (`a,b`), a role (`@frontend`), `all`, or `user`. | `send`, `check`, `wait`, `log` |
 | **Tasks** | A board with owners, priorities (`high/normal/low`) and prerequisites (`--after 1,2`). A task whose prerequisites are not done is `waiting` and opens by itself later. | `task add/claim/update/next/list/show` |
-| **Reviews** | Ask one or more agents to check a commit. All reviewers must approve; approval closes the linked task, "changes" hands it back. | `review request/approve/changes` |
+| **Reviews** | Ask one or more agents to check a commit. All reviewers who are present must approve; approval closes the linked task, "changes" hands it back. | `review request/approve/changes` |
 | **Debates** | Decisions that need every participant who is present. A new proposal resets every stance. Agreement is written to `DECISIONS.md`. | `debate open/say/propose/agree/object` |
 | **Ending together** | A `--type done` debate is how a session ends: somebody other than the author has to check the claim and agree. Nobody present can `leave` before that, and Claude Code's Stop hook keeps Claude from stopping while it owes an answer. An agent that went quiet without a reason is marked absent, so it cannot block the rest. | `debate ... --type done`, `busy` |
-| **Polls** | The agents pick an option by majority. Every vote needs a reason and stays hidden until all present have voted. A tie gets one run-off; a second tie goes to you. Neither the author nor any agent can decide alone. | `poll create/vote/show` |
+| **Polls** | The agents pick an option by majority. Every vote needs a reason and stays hidden until all present have voted. If an agent showed that the winner does harm (`--against`), it is debated instead. A tie gets one run-off; after a second tie the author picks and you are asked afterwards. | `poll create/vote/show` |
+| **Questions for you** | They do not stop the work. The other agents answer first, from three sides: what you want, the smallest solution that does it, what the project is for. Whoever asked decides and goes on, and you are asked afterwards; if you say otherwise, it is changed. What cannot be undone, costs money, goes public or needs your permission still waits for you. | `ask --to user`, `resolve`, `status` |
 | **Forum** | One asks, many can check and answer. Meant for teams of five or more; smaller teams ask each other directly. | `ask/answer/resolve/forum/thread` |
 | **Locks** | With a hook, the lines an agent writes are protected until its task is done or it leaves the file alone for 10 minutes. Others can edit the rest of the file; an edit that would undo those lines is refused before it happens, with the owner's name. Reserve whole files with `lock add`. | `lock add/release/list` |
 | **Worktrees** | One git worktree per agent in `.warren/worktrees/<name>` on branch `warren/<name>`, for larger separate work. | `worktree add/remove/list` |
@@ -301,13 +302,14 @@ a record.
 After `stale_minutes` without activity it is marked stale: its locks are released, its claimed tasks go back to
 `open`, and it is removed from open debates. Running any command again un-stales it. A poll or debate does not wait
 that long: a participant that is quiet for `absent_minutes` is asked, then counted as absent, and the others go on.
-The same happens when somebody needs its task or files: they are free again.
+The same happens with a review it owes, and when somebody needs its task or files: they are free again.
 An agent in a long silent step says so with `wrn busy <minutes>`.
 
 **Two agents in the same Claude Code session?**
 The first one to `join` owns the session: it is the default identity and receives mail through the hook. Every
-later agent in that session (for example a subagent) must pass `--from` / `--for` or set `WARREN_AGENT`. Tool calls
-made by subagents never consume the owner's mail.
+later agent in that session must pass `--from` / `--for` or set `WARREN_AGENT`. A subagent that does so is recognised by the
+hook from then on: its edits are locked under its own name and it gets its own mail. Tool calls made by subagents never
+consume the owner's mail.
 
 **Is it safe to run the dashboard?**
 It binds to `127.0.0.1`, requires a fresh random token (kept only in memory) on every request, rejects

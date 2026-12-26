@@ -24,7 +24,7 @@ def later(proj: Path, minutes: float, keep: tuple[str, ...] = ()) -> None:
             return t.strftime("%Y-%m-%dT%H:%M:%SZ")
         return v
 
-    for f in (*w.glob("agents/*.json"), *w.glob("debates/*.json"), *w.glob("polls/*.json"), w / "locks.json", w / "waiting.json"):
+    for f in (*w.glob("agents/*.json"), *w.glob("debates/*.json"), *w.glob("polls/*.json"), *w.glob("reviews/*.json"), *w.glob("mail/*/*.json"), *w.glob("forum/*.json"), w / "locks.json", w / "waiting.json"):
         if f.exists():
             f.write_text(json.dumps(shift(read_json(f))), encoding="utf-8")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -178,6 +178,79 @@ def test_poll_goes_on_without_silent_voters_but_not_with_one_vote(proj: Path) ->
     vote(proj, "gemini", "a")
     p = item(proj, "polls")
     assert p["decision"] == "a" and list(p["absent"]) == ["codex"]
+
+
+def against(proj: Path, who: str, option: str, bad: str, why: str) -> int:
+    return wrn(proj, "poll", "vote", "1", option, "--from", who, "--against", bad, "--body", why).returncode
+
+
+def test_majority_does_not_outvote_evidence_of_harm(proj: Path) -> None:
+    wrn(proj, "poll", "create", "DB", "--from", "claude", "--options", "x,y")
+    vote(proj, "claude", "x")
+    vote(proj, "gemini", "x")
+    assert against(proj, "codex", "y", "x", "x loses rows: reproduced") == 0
+    p, d = item(proj, "polls"), item(proj, "debates")
+    assert p["status"] == "moved" and "decision" not in p and p["debate"] == d["id"]
+    assert d["status"] == "open" and d["stances"] == {} and sorted(d["participants"]) == ["claude", "codex", "gemini"]
+    assert "x loses rows: reproduced" in d["revisions"][0]["text"]
+    assert any(m["kind"] == "debate" and "x loses rows" in m["body"] for m in box(proj, "claude"))
+    assert not (proj / ".warren" / "DECISIONS.md").exists()
+    assert vote(proj, "claude", "y") == 3 and wrn(proj, "poll", "decide", "1", "x", "--from", "user").returncode == 3
+    assert "D1" in wrn(proj, "poll", "list").stdout and "D1" in wrn(proj, "poll", "show", "1").stdout
+    wrn(proj, "debate", "propose", "1", "--from", "claude", "--body", "use y")
+    for who in ("gemini", "codex"):
+        wrn(proj, "check", "--for", who)
+        wrn(proj, "debate", "agree", "1", "--from", who)
+    assert "use y" in wrn(proj, "decisions").stdout
+
+
+def test_reported_problem_only_matters_when_that_option_wins(proj: Path) -> None:
+    wrn(proj, "poll", "create", "DB", "--from", "claude", "--options", "x,y")
+    vote(proj, "claude", "y")
+    vote(proj, "gemini", "y")
+    against(proj, "codex", "y", "x", "x loses rows")
+    assert item(proj, "polls")["decision"] == "y" and "x loses rows" in wrn(proj, "decisions").stdout
+
+
+def test_against_is_checked_and_survives_a_run_off_until_withdrawn(proj: Path) -> None:
+    wrn(proj, "join", "amp", "--kind", "amp")
+    wrn(proj, "poll", "create", "DB", "--from", "claude", "--options", "x,y")
+    assert against(proj, "codex", "y", "y", "w") == 2 and against(proj, "codex", "y", "z", "w") == 2
+    assert against(proj, "codex", "y", "x", "") == 2 and item(proj, "polls")["votes"] == {}
+    against(proj, "codex", "y", "x", "x loses rows")
+    for who, o in (("amp", "y"), ("claude", "x"), ("gemini", "x")):
+        vote(proj, who, o)
+    assert item(proj, "polls")["runoff"] == ["x", "y"]
+    for who, o in (("claude", "x"), ("gemini", "x"), ("amp", "x")):
+        vote(proj, who, o)
+    before = (proj / ".warren" / "polls" / "1.json").read_text(encoding="utf-8")
+    vote(proj, "codex", "y")
+    assert item(proj, "polls")["status"] == "moved"
+    (proj / ".warren" / "polls" / "1.json").write_text(before, encoding="utf-8")
+    vote(proj, "codex", "x")  # convinced after all
+    assert item(proj, "polls")["decision"] == "x"
+
+
+def test_contested_poll_without_agents_to_debate_goes_to_the_user(proj: Path) -> None:
+    W = warren_module()
+    W.set_lang(proj / ".warren")
+    p = {"id": 1, "title": "DB", "options": ["x", "y"], "by": "gone", "at": W.now_iso(), "voters": ["gone", "gone-2", "gone-3"], "status": "open",
+         "votes": {"gone": "x", "gone-2": "x", "gone-3": "y"}, "reasons": {}, "against": {"gone-3": {"x": "loses rows"}}}
+    W._write_json(proj / ".warren" / "polls" / "1.json", p)
+    W._settle(proj / ".warren")
+    assert item(proj, "polls")["stuck"] == "contested" and any("loses rows" in m["body"] for m in box(proj, "user"))
+    assert wrn(proj, "poll", "decide", "1", "y", "--from", "user").returncode == 0
+
+
+def test_what_was_said_when_agreeing_is_recorded_apart_from_the_agreed_text(proj: Path) -> None:
+    wrn(proj, "debate", "open", "Coins", "--from", "claude", "--body", "4 coins per sentence")
+    assert "propose 1" in box(proj, "gemini")[-1]["body"]  # told how to change it instead of agreeing to something else
+    wrn(proj, "debate", "agree", "1", "--from", "gemini", "--body", "ok, but 50 per round")
+    wrn(proj, "debate", "agree", "1", "--from", "codex")
+    text = wrn(proj, "decisions").stdout
+    agreed, _, said = text.partition("동의하면서 남긴 말")
+    assert "4 coins per sentence" in agreed and "50 per round" not in agreed
+    assert "- gemini: ok, but 50 per round" in said and "claude" not in said and "codex" not in said
 
 
 def test_votes_stay_hidden_from_agents_until_decided(proj: Path) -> None:
